@@ -380,6 +380,19 @@ window.setPiData = function (parts) {
         f.d = Object.assign({}, p.d, { prod: names });
       }
     }
+    // Opkuis: (1) waarden met hetzelfde label samenvoegen (bv. "bedraad" en "bekabeld", "Manueel" en "manueel");
+    // (2) kenmerken die voor deze familie nooit gekend zijn (enkel "onbekend") niet tonen.
+    {
+      const d = Object.assign({}, f.d); let u = f.u; const ks = [];
+      for (const k of f.ks) {
+        const c = f.col[k], vals = d[k] || [];
+        if (k !== 'prod' && vals.every((v) => v === PI_UNK)) { delete f.col[k]; continue; }
+        const first = new Map(), remap = vals.map((v, i) => { const l = pkLabel(v).toLowerCase(); if (!first.has(l)) first.set(l, i); return first.get(l); });
+        if (remap.some((j, i) => j !== i)) { u = u.map((row) => { if (remap[row[c]] === row[c]) return row; const x = row.slice(); x[c] = remap[row[c]]; return x; }); }
+        ks.push(k);
+      }
+      f.u = u; f.ks = ks; f.d = d;
+    }
     fams.set(p.f, f);
     for (const ag of p.ags) agFam.set(String(ag), f);
     for (const row of f.u) { let l = byOrder.get(row[0]); if (!l) byOrder.set(row[0], (l = [])); l.push([f, row]); }
@@ -423,7 +436,9 @@ window.pkSync = function () {
   else if (F.pg.size) { const ap = agPg(); fams = all.filter((f) => f.ags.some((a) => F.pg.has((hasPf && pfAgPg(a)) || ap.get(String(a))))); }
   if (hasPf && F.wd === 'only') fams = []; // de productdata bevat enkel volwaardige producten
   let keys;
-  if (fams.length === 1) keys = fams[0].ks.slice();
+  // Eén familie, of één product (volgens de productindeling) dat uit meerdere families bestaat (bv. SO! = SO! + Retrofit):
+  // alle kenmerken van die families; een kenmerk dat een familie niet heeft, telt daar als "n.v.t.".
+  if (fams.length === 1 || (hasPf && F.prod.size === 1 && fams.length)) { keys = []; for (const f of fams) for (const k of f.ks) if (!keys.includes(k)) keys.push(k); }
   else { const s = new Set(); for (const f of fams) for (const k of f.ks) if (PI_KEN[k] && PI_KEN[k].shared) s.add(k); keys = Object.keys(PI_KEN).filter((k) => s.has(k)); }
   PKS = { fams, keys };
   for (const k of [...PKF.keys()]) if (!keys.includes(k)) PKF.delete(k);
@@ -486,7 +501,9 @@ window.renderPkCard = function () {
   $('pkBody').hidden = !UI.pkOpen;
   const total = PI.fams.size;
   $('pkScope').textContent = !fams.length ? t('pkNoFam') : fams.length === total ? t('pkScopeAll', { n: total }) + ' ' + t('pkScopeShared')
-    : fams.length === 1 ? fams[0].label : t('pkScopeN', { n: fams.length, list: fams.slice(0, 6).map((f) => f.label).join(', ') + (fams.length > 6 ? ', …' : '') }) + ' ' + t('pkScopeShared');
+    : fams.length === 1 ? fams[0].label
+    : typeof PF !== 'undefined' && PF && F.prod.size === 1 ? fams.map((f) => f.label).join(' + ')
+    : t('pkScopeN', { n: fams.length, list: fams.slice(0, 6).map((f) => f.label).join(', ') + (fams.length > 6 ? ', …' : '') }) + ' ' + t('pkScopeShared');
   // splitsen
   const sp = $('pkSplit');
   sp.innerHTML = `<option value="">${esc(t('pkSplitNone'))}</option>` + keys.map((k) => `<option value="${k}"${UI.pkSplit === k ? ' selected' : ''}>${esc(pkName(k))}</option>`).join('');
