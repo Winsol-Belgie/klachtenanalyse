@@ -132,6 +132,29 @@ function finDenomLabel(mode, R) {
   return t('finDenAll', { per });
 }
 
+// Bronnen vergelijken: er wordt gerekend met de verkoopstatistiek (P00_VERKOOP, telregel); de BI-voorfacturatie
+// (query 6/7, zoals WinPro Cijfers) staat ernaast, met dezelfde filters en periode.
+function renderFinSources(mode, R) {
+  const box = $('finSrcBox'); if (!box) return;
+  const S = DATA.sales;
+  const used = S && S.src ? (mode === 'prod' ? S.src.prod : S.src.klant) : null;
+  if (!S || !S.bi || used !== 'vk' || typeof vkSum !== 'function' || (mode !== 'prod' && !finMonthly(mode))) { box.hidden = true; return; }
+  let vkArr = S.prod, biArr = S.bi.prod;
+  if (mode !== 'prod') { vkArr = []; biArr = []; for (const k of klantKeys(mode)) { if (S.klantP && S.klantP[k]) vkArr.push(...S.klantP[k]); if (S.bi.klantP && S.bi.klantP[k]) biArr.push(...S.bi.klantP[k]); } }
+  const a = vkSum(vkArr, R, prodMatch), b = vkSum(biArr, R, prodMatch);
+  const all = a.orders + a.annul + a.credit;
+  const d = (x, y) => (y ? `${x - y >= 0 ? '+' : ''}${fpct(((x - y) / y) * 100)}` : '–');
+  box.hidden = false;
+  $('finSrcSum').textContent = t('finSrcSum', { a: nf.format(a.orders), b: nf.format(b.orders), d: d(a.orders, b.orders) });
+  const row = (l, o, om, cls) => `<tr class="${cls || ''}"><td>${esc(l)}</td><td class="num">${o == null ? '' : nf.format(o)}</td><td class="num">${om == null ? '' : eur.format(om)}</td></tr>`;
+  $('finSrc').innerHTML = `<thead><tr><th></th><th class="num">${esc(t('finSrcOrders'))}</th><th class="num">${esc(t('finSrcOmzet'))}</th></tr></thead><tbody>` +
+    row(t('finSrcVk'), a.orders, a.omzet, 'tot') +
+    row(t('finSrcAnnul'), a.annul, null) + row(t('finSrcCredit'), a.credit, null) +
+    row(t('finSrcAllVk'), all, a.omzet) +
+    row(t('finSrcBi'), b.orders, b.omzet, 'tot') +
+    row(t('finSrcDiff'), a.orders - b.orders, a.omzet - b.omzet) + '</tbody>';
+}
+
 function tellerLabel() { return t({ orders: 'finKOrders', dos: 'finKDos', all: 'finKAll' }[UI.finTeller]); }
 function ratioLabel() { return t(UI.finTeller === 'orders' ? 'finKRatioOrders' : UI.finTeller === 'dos' ? 'finKRatioDos' : 'finKRatioAll'); }
 
@@ -144,7 +167,8 @@ function renderFin() {
   for (const k of Object.keys(nm)) if (F[k].size) only.push(nm[k]);
   if (F.open) only.push(t('lbl_open')); if (F.vervolg) only.push(t('lbl_vervolg')); if (F.info !== 'excl') only.push(t('lbl_terinfo')); if (F.text) only.push(t('chipSearch', { q: F.text }));
   if (F.klant.size && (F.pg.size || F.prod.size) && !finMonthly(mode)) only.push(F.prod.size ? t('lbl_prod') : t('lbl_pg'));
-  $('finNote').innerHTML = esc(t('finNoteBase') + ' ' + t('finNotePg')) + (only.length ? ' <b>' + esc(t('finNoteOnly', { list: only.join(', ') })) + '</b>' : '');
+  const vkSrc = DATA.sales && DATA.sales.src && (mode === 'prod' ? DATA.sales.src.prod : DATA.sales.src.klant) === 'vk';
+  $('finNote').innerHTML = esc((vkSrc ? t('finNoteBaseVk') : t('finNoteBase')) + ' ' + t('finNotePg')) + (only.length ? ' <b>' + esc(t('finNoteOnly', { list: only.join(', ') })) + '</b>' : '');
 
   if (!mode) {
     $('finBody').hidden = true; $('finEmpty').hidden = false;
@@ -165,12 +189,13 @@ function renderFin() {
   const noOrder = UI.finTeller === 'orders' ? rows.filter((r) => !isOrder(r.order)).length : 0;
   const kpis = [
     { l: tellerLabel(), v: nf.format(teller), c: t('finCalcTeller', { n: nf.format(rows.length) }) + (noOrder ? ' ' + t('finCalcNoOrder', { n: nf.format(noOrder) }) : '') },
-    { l: t('finKSold'), v: nf.format(den.orders), c: dl },
+    { l: vkSrc ? t('finKSoldVk') : t('finKSold'), v: nf.format(den.orders), c: dl },
     { l: ratioLabel(), v: fpct(ratio).replace('%', UI.finTeller === 'orders' ? '%' : ''), c: `${nf.format(teller)} / ${nf.format(den.orders)}` },
     { l: t('finKCost'), v: eur.format(cost), c: t('finCalcCost', { n: nf.format(pc.rows.length) }) + (pc.extra ? ' ' + t('pfCostExtra', { v: eur.format(pc.extra) }) : '') },
     { l: t('finKOmzet'), v: eur.format(den.omzet), c: dl },
     { l: t('finKCostPct'), v: fpct(kp), c: `${eur.format(cost)} / ${eur.format(den.omzet)}` },
   ];
+  renderFinSources(mode, R);
   $('finKpi').innerHTML = kpis.map((k) => `<div class="stat"><b>${esc(k.v)}</b><span>${esc(k.l)}</span><span class="calc">${esc(k.c)}</span></div>`).join('');
 
   // ── Evolutie ── (tijdas: klachtdatum, productiedatum of ouderdomscurve)
@@ -178,7 +203,7 @@ function renderFin() {
 
   // ── Tabel per productgroep (of per jaar bij een klant) ──
   const S = DATA.sales;
-  const head = [t('finColOmzet'), t('finKSold'), tellerLabel(), ratioLabel(), t('finKCost'), t('finKCostPct')];
+  const head = [t('finColOmzet'), (DATA.sales && DATA.sales.src && DATA.sales.src.prod === 'vk') ? t('finKSoldVk') : t('finKSold'), tellerLabel(), ratioLabel(), t('finKCost'), t('finKCostPct')];
   let pgRows = [], pgTitle;
   if (finMonthly(mode)) {
     pgTitle = t('finPgTitle');

@@ -430,7 +430,8 @@ async function loadFromServer(retry = true) {
       $('dataInfo').textContent = ME.role === 'admin' ? t('dataNoneAdmin') : t('dataNone');
       return;
     }
-    const vts = Object.keys(data.chunks);
+    // 999801 = verkoop per klant voor álle VT's: enkel nodig bij het opladen (admin), niet om te tonen
+    const vts = Object.keys(data.chunks).filter((vt) => vt !== '999801');
     const parts = new Array(vts.length);
     let done = 0;
     await pool(vts, PARALLEL, async (vt, k) => {
@@ -446,7 +447,7 @@ async function loadFromServer(retry = true) {
       done++; setLoading(true, t('dataLoadingN', { done, total: vts.length }));
     });
     // Een blok is een lijst klachten (oud formaat) of { rows, ks } / { sp } (sinds de verkoopdata).
-    const rows = [], klantSales = {}, piParts = []; let sp = null;
+    const rows = [], klantSales = {}, klantVk = {}, piParts = []; let sp = null, vk = null;
     if (typeof PF !== 'undefined') PF = null;
     for (const p of parts) {
       if (p && p.pf) { PF = p.pf; continue; } // productindeling (pf.js)
@@ -454,10 +455,21 @@ async function loadFromServer(retry = true) {
       if (p.pi) { piParts.push(p.pi); continue; } // productkenmerken (prod.js)
       if (p.rows) rows.push(...p.rows);
       if (p.ks) Object.assign(klantSales, p.ks);
+      if (p.ksv) Object.assign(klantVk, p.ksv); // verkoop per klant uit P00_VERKOOP (vk.js)
       if (p.sp) sp = p;
+      if (p.vk) vk = p.vk; // verkoop uit P00_VERKOOP (vk.js)
     }
     if (typeof setPiData === 'function') setPiData(piParts);
-    applyData({ rows, sales: { prod: sp ? sp.sp : null, prodP: sp ? sp.spp || null : null, pn: sp ? sp.pn || {} : {}, pgn: sp ? sp.pgn || {} : {}, klant: Object.keys(klantSales).length ? klantSales : null }, version: data.version, uploadedAt: data.uploadedAt, fileName: data.fileName });
+    // Twee bronnen: BI-voorfacturatie (query 6, 7, 9) en de verkoopstatistiek P00_VERKOOP (telregel). Er wordt gerekend met
+    // P00_VERKOOP zodra die er is; de BI-cijfers blijven bewaard voor de vergelijking (Financieel › Bronnen).
+    const bi = { prod: sp ? sp.sp : null, prodP: sp ? sp.spp || null : null, pn: sp ? sp.pn || {} : {}, pgn: sp ? sp.pgn || {} : {}, klant: Object.keys(klantSales).length ? klantSales : null };
+    const hasKv = Object.keys(klantVk).length > 0;
+    const sales = (vk || hasKv) ? {
+      prod: vk ? vk.sp : bi.prod, prodP: vk ? vk.spp : bi.prodP,
+      pn: Object.assign({}, bi.pn, vk ? vk.pn : {}), pgn: Object.assign({}, bi.pgn, vk ? vk.pgn : {}),
+      klant: hasKv ? klantVk : bi.klant, src: { prod: vk ? 'vk' : 'bi', klant: hasKv ? 'vk' : 'bi' }, years: vk ? vk.years : null, vkAt: vk ? vk.at : null, bi,
+    } : bi;
+    applyData({ rows, sales, version: data.version, uploadedAt: data.uploadedAt, fileName: data.fileName });
     setStatus('');
   } catch (e) {
     console.error(e);
@@ -496,12 +508,14 @@ function prepKlantSales(sales) {
   const P = {}, Y = {};
   for (const k of keys) {
     const list = ks[k]; const a = P[k] = new Array(list.length); const y = Y[k] = {};
-    for (let i = 0; i < list.length; i++) { const x = list[i]; a[i] = [x[0], x[1], x[2], x[3], x[4], 0, x[5]]; const e = y[x[0]] || (y[x[0]] = [0, 0]); e[0] += x[4]; e[1] += x[5]; }
+    // P00_VERKOOP-rijen hebben ook geannuleerd [6], credit [7] en product-ID [8]
+    for (let i = 0; i < list.length; i++) { const x = list[i]; a[i] = [x[0], x[1], x[2], x[3], x[4], 0, x[5], null, null, x[6] || 0, x[7] || 0, x[8]]; const e = y[x[0]] || (y[x[0]] = [0, 0]); e[0] += x[4]; e[1] += x[5]; }
   }
   sales.klantP = P; sales.klant = Y;
 }
 function applyData(data) {
   prepKlantSales(data.sales);
+  if (data.sales && data.sales.bi && data.sales.bi !== data.sales) prepKlantSales(data.sales.bi);
   data.allRows = data.rows; // alle klachten zoals opgeladen (voor de vergelijking bij een nieuwe upload)
   if (typeof pfApply === 'function') pfApply(data); // productindeling: codes omzetten, verborgen codes weg
   DATA = data;
@@ -608,10 +622,14 @@ async function prepareUpload(file) {
     // Elk blok bevat de klachten van één VT + de omzet van de klanten in die klachten.
     // De verkoop per product zit in een apart blok (SALES_VT) dat enkel admin en user mogen lezen.
     const payloads = new Map();
+    // verkoop per klant (P00_VERKOOP) uit blok 999801 meenemen in elk VT-blok
+    let vkk = null;
+    if (oldChunks['999801'] && typeof vkGetChunk === 'function') { try { const p = await vkGetChunk('999801'); vkk = p && p.vkk; } catch (e) { console.warn(e); } }
     for (const [vt, list] of byVt) {
       const ks = {};
       if (built.klantSales) for (const r of list) if (built.klantSales[r.klant] && !ks[r.klant]) ks[r.klant] = built.klantSales[r.klant];
       payloads.set(vt, { rows: list, ks });
+      if (vkk) payloads.get(vt).ksv = vkKlantSubset(vkk, list); // verkoop per klant uit P00_VERKOOP (vk.js)
     }
     if (built.sales) payloads.set(SALES_VT, { sp: built.sales.prod, spp: built.sales.prodP, pn: built.sales.pn, pgn: built.sales.pgn });
     for (const [vt, payload] of payloads) {
@@ -622,7 +640,7 @@ async function prepareUpload(file) {
       if (!oldChunks[vt] || oldChunks[vt].h !== h) changed.push({ vt, json, payload });
     }
     // Productkenmerken (prod.js) staan in eigen blokken: die blijven ongewijzigd bij het opladen van de klachten.
-    if (typeof isPiVt === 'function') for (const [vt, c] of Object.entries(oldChunks)) if (isPiVt(vt) || vt === '999800') chunks[vt] = c;
+    if (typeof isPiVt === 'function') for (const [vt, c] of Object.entries(oldChunks)) if (isPiVt(vt) || ['999800', '999801', '999802'].includes(vt)) chunks[vt] = c;
     const removedVts = Object.keys(oldChunks).filter((vt) => !chunks[vt]);
     PENDING = { chunks, changed, diff, fileName: file.name, fileDate: file.lastModified, nothing: !changed.length && !removedVts.length };
     $('dataDrop').classList.add('has-file');

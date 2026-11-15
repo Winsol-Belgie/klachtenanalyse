@@ -136,7 +136,9 @@ function pfApply(data) {
     const conv = (arr, count) => {
       if (!arr) return arr; const out = [];
       for (const x0 of arr) {
-        const x = x0.slice(0, 7); let y = pfResolve(x[2]);
+        // P00_VERKOOP: [2] = artikelgroep, [11] = product-ID (type); het type telt als het bij hetzelfde product hoort
+        const x = x0.slice(); let y = pfResolve(x[2]);
+        if (x[11] != null && Number(x[11]) !== Number(x[2])) { const yp = pfResolve(x[11]); if (yp && y && !yp.hide && !yp.via && !y.hide && !y.via && String(yp.prod) === String(y.prod)) y = yp; }
         if (!y) { if (count) miss(x[2], S.pn && S.pn[x[2]], x[3], 'verkoop', x[6] || 0, x[4] || 0); y = pfOv(x[3]); }
         if (y.hide) continue;
         if (y.via) y = { ...pfOv(y.pg), wd: 1 };
@@ -148,6 +150,10 @@ function pfApply(data) {
     };
     S.prod = conv(S.prod, true); S.prodP = conv(S.prodP, false);
     if (S.klantP) for (const k of Object.keys(S.klantP)) S.klantP[k] = conv(S.klantP[k], false);
+    if (S.bi && S.bi !== S) { // BI-voorfacturatie (vergelijking): zelfde indeling
+      S.bi.prod = conv(S.bi.prod, false); S.bi.prodP = conv(S.bi.prodP, false);
+      if (S.bi.klantP) for (const k of Object.keys(S.bi.klantP)) S.bi.klantP[k] = conv(S.bi.klantP[k], false);
+    }
     S.pn = Object.assign({}, S.pn || {}); S.pgn = Object.assign({}, S.pgn || {});
     for (const k of Object.keys(PF.p)) { const e = PF.p[k]; S.pn[String(e.pc)] = (PF.p['P' + e.pc] || e).pn; }
     for (const pg of Object.keys(PF.pg)) { S.pgn[pg] = PF.pg[pg][0]; S.pn['OV-' + pg] = t('pfOverig', { pg: PF.pg[pg][0] }); }

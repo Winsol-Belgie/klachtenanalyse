@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Winsol Klachtenanalyse</title>
   <!-- Zelfde huisstijl als de Presentatievertaler en de Meeting Report Generator -->
-  <link rel="stylesheet" href="styles.css?v=202611151400" />
+  <link rel="stylesheet" href="styles.css?v=202611151600" />
   <style>
     .container { max-width: 1280px; }
     .step-badge { display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; background:var(--brand); border-radius:50%; font-size:0.75rem; font-weight:700; color:#111; flex-shrink:0; }
@@ -244,6 +244,12 @@
     .pk-tag { background:#fffbe6; border:1px solid var(--brand); border-radius:20px; padding:2px 10px; }
     .muted { color:var(--muted); }
     #fSubBox[hidden], #fWdBox[hidden] { display:none; }
+    .fin-src summary { cursor:pointer; font-size:0.9rem; }
+    .fin-src[open] summary { margin-bottom:10px; }
+    table.fin-src-tbl tbody tr { cursor:default; }
+    table.fin-src-tbl td.num, table.fin-src-tbl th.num, table.vk-years td.num, table.vk-years th.num { text-align:right; font-variant-numeric:tabular-nums; }
+    table.vk-years { margin:6px 0; width:auto; }
+    table.vk-years td, table.vk-years th { padding:2px 8px; }
     .ms-hdr { display:flex; justify-content:space-between; gap:8px; padding:7px 6px 3px; font-size:0.78rem; font-weight:700; color:var(--text); border-top:1px solid #f0f0f0; }
     .ms-hdr:first-child { border-top:none; }
     .ms-hdr .cnt { color:var(--muted); font-weight:400; font-size:0.72rem; }
@@ -503,6 +509,11 @@
       <div class="fin-empty ts-card" id="finEmpty" hidden></div>
       <div id="finBody">
         <div class="stat-row fin-kpi" id="finKpi"></div>
+        <details class="ts-card fin-src" id="finSrcBox" hidden>
+          <summary><b data-i18n="finSrcTitle">Bronnen vergelijken</b> <span class="muted" id="finSrcSum"></span></summary>
+          <div class="tbl-wrap"><table class="kl pk-tbl fin-src-tbl" id="finSrc"></table></div>
+          <p class="prod-note" data-i18n-html="finSrcNote"></p>
+        </details>
         <div class="ts-card">
           <h2 class="section-title"><span class="step-badge">2</span><span data-info="finEvol"><span data-i18n="finEvolTitle">Klachtratio en kost door de tijd</span></span></h2>
           <div class="chart-ctrl">
@@ -614,14 +625,15 @@
 <script src="lib/xlsx.full.min.js"></script>
 <script src="lib/chart.umd.js"></script>
 <script src="lib/jspdf.umd.min.js"></script>
-<script src="i18n.js?v=202611151400"></script>
-<script src="prod-i18n.js?v=202611151400"></script>
-<script src="app.js?v=202611151400"></script>
-<script src="pf.js?v=202611151400"></script>
-<script src="prod.js?v=202611151400"></script>
-<script src="info.js?v=202611151400"></script>
-<script src="info-i18n.js?v=202611151400"></script>
-<script src="fin.js?v=202611151400"></script>
-<script src="report.js?v=202611151400"></script>
+<script src="i18n.js?v=202611151600"></script>
+<script src="prod-i18n.js?v=202611151600"></script>
+<script src="app.js?v=202611151600"></script>
+<script src="pf.js?v=202611151600"></script>
+<script src="vk.js?v=202611151600"></script>
+<script src="prod.js?v=202611151600"></script>
+<script src="info.js?v=202611151600"></script>
+<script src="info-i18n.js?v=202611151600"></script>
+<script src="fin.js?v=202611151600"></script>
+<script src="report.js?v=202611151600"></script>
 </body>
 </html>

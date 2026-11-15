@@ -556,20 +556,20 @@ document.addEventListener('click', () => { UI.pkOpenKey = ''; });
 /* ───────────── Klachtratio per kenmerk (tab Klachten) ───────────── */
 // Verkochte orders in de periode (volgens alle filters) en het deel daarvan met minstens één klacht (alle filters behalve de periode).
 function ratioBy(key, cohortKeyFn) {
+  // orders (niet eenheden) tellen: een combi-order is per type gesplitst en telt bij elk type één keer
   const res = new Map(); const unitOf = new Map();
   eachUnit((f, row) => {
     const v = key ? cohortKeyFn(f, row) : '';
-    let e = res.get(v); if (!e) res.set(v, (e = { v, n: 0, st: 0, k: 0 }));
-    e.n++; e.st += row[2]; unitOf.set(row, e);
+    let e = res.get(v); if (!e) res.set(v, (e = { v, os: new Set(), ks: new Set(), st: 0 }));
+    e.os.add(row[0]); e.st += row[2]; unitOf.set(row, e);
   });
-  const seen = new Set();
   for (const r of DATA.rows) {
     if (!matches(r, 'period')) continue;
-    const [f, row] = pkUnit(r); if (!row || seen.has(row)) continue;
-    const e = unitOf.get(row); if (!e) continue;
-    seen.add(row); e.k++;
+    const [f, row] = pkUnit(r); if (!row) continue;
+    const l = PI.byOrder.get(row[0]) || [[f, row]];
+    for (const [, rw] of l) { const e = unitOf.get(rw); if (e) e.ks.add(row[0]); }
   }
-  return [...res.values()];
+  return [...res.values()].map((e) => ({ v: e.v, n: e.os.size, st: e.st, k: e.ks.size }));
 }
 window.renderPkRatio = function () {
   const card = $('pkRatioCard'); if (!card) return;
@@ -600,10 +600,12 @@ function renderProdRep() {
   empty.hidden = true; body.hidden = false;
   const excl = KLACHT_ONLY.filter((k) => F[k] && F[k].size).map((k) => t(k === 'tree' ? 'lbl_tree' : 'lbl_' + k));
   if (F.text) excl.push(t('lbl_zoek').split(' (')[0]);
-  $('prodNote').textContent = t('prodNote') + (excl.length ? ' ' + t('prodNoteOnly', { list: excl.join(', ') }) : '');
+  $('prodNote').textContent = t('prodNote') + (excl.length ? ' ' + t('prodNoteOnly', { list: excl.join(', ') }) : '') + ' ' + t('prodSrcNote');
   // kerncijfers
-  let n = 0, st = 0, spec = 0;
-  eachUnit((f, row) => { n++; st += row[2]; if (row[7]) spec++; });
+  // orders één keer tellen (een combi-order is per type gesplitst)
+  const ords = new Set(), specO = new Set(); let st = 0;
+  eachUnit((f, row) => { ords.add(row[0]); st += row[2]; if (row[7]) specO.add(row[0]); });
+  const n = ords.size, spec = specO.size;
   const all = ratioBy('', null)[0] || { n: 0, k: 0 };
   $('prodKpi').innerHTML = [
     [nf.format(n), t('prodKUnits')], [nf.format(st), t('prodKStuks')], [fmtPct(spec, n), t('prodKSpec')], [fmtPct(all.k, all.n), t('prodKRatio')],
@@ -677,7 +679,7 @@ $('segProdMeas').addEventListener('click', (e) => {
 
 /* ───────────── Admin: productdata opladen ───────────── */
 let PI_PENDING = null;
-const PI_NEED = new Set(PI_FAMS.flatMap((f) => f.sheets).concat(['P00_VERKOOPSTAT', 'MOTOREN', 'DEFINITIEF', 'DOEKEN', 'L1_DOEKEN', 'LAND', 'L6_LAND', 'PRODUCTEN', 'L2_PRODUCTEN', 'KLEUR_RAL', 'L8_RAL']));
+const PI_NEED = new Set(PI_FAMS.flatMap((f) => f.sheets).concat(['P00_VERKOOP', 'L3_PRODUCTGROEPEN']).concat(['P00_VERKOOPSTAT', 'MOTOREN', 'DEFINITIEF', 'DOEKEN', 'L1_DOEKEN', 'LAND', 'L6_LAND', 'PRODUCTEN', 'L2_PRODUCTEN', 'KLEUR_RAL', 'L8_RAL']));
 function showPiInfo() {
   const el = $('prodLast'); if (!el) return;
   const c = META && META.chunks ? Object.keys(META.chunks).filter(isPiVt) : [];
@@ -704,6 +706,8 @@ async function piPrepare(files) {
       const wb = XLSX.read(buf, { type: 'array', dense: true, sheets: names, cellFormula: false, cellHTML: false, cellText: false, cellStyles: false });
       piFindSheets(wb, XLSX, sheets);
     }
+    // P00_VERKOOP (versie 3, alle artikelgroepen) gaat voor op P00_VERKOOPSTAT: zelfde bron en telregel voor de productdata
+    if (sheets.P00_VERKOOP) sheets.P00_VERKOOPSTAT = sheets.P00_VERKOOP;
     const onlyPf = !!pfNew && !Object.keys(sheets).some((k) => /^P\d\d_/.test(k));
     const miss = [];
     if (onlyPf) { /* enkel de productindeling */ } else if (!sheets.P00_VERKOOPSTAT) miss.push('P00_VERKOOPSTAT (Verkoopstats.xlsm)');
@@ -726,7 +730,35 @@ async function piPrepare(files) {
       chunks[vt] = { n: 0, h, bytes: old && old.h === h ? old.bytes : 0 };
       if (!old || old.h !== h) changed.push({ vt, json: JSON.stringify(p), payload: p });
     }
+    const piChanged = changed.length;
     const removed = onlyPf ? [] : Object.keys(oldChunks).filter((vt) => isPiVt(vt) && !chunks[vt]);
+    // Eén verkoopbron (vk.js): verkoop per artikelgroep × maand, per productiemaand en per klant (ook in de VT-blokken)
+    let vkInfo = '';
+    if (!onlyPf && sheets.P00_VERKOOP && typeof vkBuild === 'function') {
+      setLoading(true, t('vkBuilding')); await new Promise((r) => setTimeout(r, 30));
+      const klanten = new Set((DATA ? DATA.allRows || DATA.rows : []).map((r) => r.klant));
+      const vb = vkBuild(sheets, klanten);
+      const put = async (vt, payload, n, hashObj) => {
+        const json = JSON.stringify(payload), h = await sha(hashObj ? JSON.stringify(hashObj) : json), old = oldChunks[vt];
+        chunks[vt] = { n, h, bytes: old && old.h === h ? old.bytes : 0 };
+        if (!old || old.h !== h) changed.push({ vt, json, payload });
+      };
+      await put(VK_VT, { vk: vb.vk }, 0, { ...vb.vk, at: '' });
+      await put(VKK_VT, { vkk: vb.vkk }, 0);
+      let i = 0; const vts = Object.keys(oldChunks).filter((vt) => !isPiVt(vt) && !VK_RESERVED.has(vt) && vt !== SALES_VT);
+      for (const vt of vts) {
+        setLoading(true, t('vkVt', { done: ++i, total: vts.length }));
+        const orig = await vkGetChunk(vt); if (!orig) continue;
+        const base = Array.isArray(orig) ? { rows: orig } : Object.assign({}, orig);
+        base.ksv = vkKlantSubset(vb.vkk, base.rows || []);
+        await put(vt, base, oldChunks[vt].n);
+      }
+      const ys = Object.entries(vb.vk.years).filter(([y]) => +y >= 2020).sort();
+      vkInfo = esc(t('vkBuilt', { rows: nf.format(vb.vk.rows), klanten: nf.format(Object.keys(vb.vkk).length) })) +
+        '<table class="kl vk-years"><tr><th></th>' + ys.map(([y]) => `<th class="num">${y}</th>`).join('') + '</tr>' +
+        [[t('vkYOrders'), 0], [t('vkYStuks'), 1], [t('vkYOmzet'), 2], [t('vkYAnnul'), 3], [t('vkYCredit'), 4]].map(([l, k]) => `<tr><td>${esc(l)}</td>${ys.map(([, v]) => `<td class="num">${k === 2 ? eur.format(v[k]) : nf.format(v[k])}</td>`).join('')}</tr>`).join('') + '</table>' +
+        `<span class="muted">${esc(t('vkYNote'))}</span>`;
+    }
     if (pfNew) { // productindeling: eigen blok, voor alle gebruikers
       const h = await sha(JSON.stringify({ ...pfNew, at: '' })); const old = oldChunks[PF_VT];
       chunks[PF_VT] = { n: 0, h, bytes: old && old.h === h ? old.bytes : 0 };
@@ -735,8 +767,9 @@ async function piPrepare(files) {
     PI_PENDING = { chunks, changed, onlyPf, nothing: !changed.length && !removed.length };
     $('prodDrop').classList.add('has-file');
     const missSheets = onlyPf ? [] : PI_FAMS.filter((f) => !f.sheets.some((s) => sheets[s])).map((f) => f.label);
-    setMsg('prodStatus', (onlyPf ? '' : esc(t('prodBuilt', { units: nf.format(units), fams: built.fams.length, spec: fmtPct(spec, units), chunks: changed.length, total: built.fams.length }))) +
+    setMsg('prodStatus', (onlyPf ? '' : esc(t('prodBuilt', { units: nf.format(units), fams: built.fams.length, spec: fmtPct(spec, units), chunks: piChanged, total: built.fams.length }))) +
       (pfNew ? (onlyPf ? '' : '<br>') + esc(t('pfBuilt', { p: pfNew.order.length, r: Object.keys(pfNew.r).length, c: Object.keys(pfNew.combi).length })) : '') +
+      (vkInfo ? '<br>' + vkInfo : '') +
       (missSheets.length ? '<br>' + esc(t('prodNoSheet', { list: missSheets.join(', ') })) : '') + (PI_PENDING.nothing ? '<br>' + esc(t('diffNothing')) : ''), PI_PENDING.nothing ? 'ok' : '');
     $('prodUploadBtn').disabled = PI_PENDING.nothing;
   } catch (e) {

@@ -1,0 +1,96 @@
+/* Winsol Klachtenanalyse – één verkoopbron (query P00_VERKOOP, verkoopstatistiek PFSTABO)
+ *
+ * Alle tabbladen rekenen met dezelfde verkoop, na de productindeling (pf.js):
+ *   - een order telt als verkocht als netto stuks > 0 én netto omzet > 0 (per order × artikelgroep), in de maand van de eerste boeking;
+ *   - de omzet is die van ALLE orders (ook credit- en correctieorders), zodat het totaal gelijk blijft aan de voorfacturatie;
+ *   - geannuleerde orders (netto 0 stuks) en creditorders (omzet ≤ 0) worden apart geteld, om de verschillen te kunnen tonen.
+ * De vroegere bronnen (BI-voorfacturatie: query 6, 7 en 9) blijven bewaard en worden ernaast getoond (Financieel › Bronnen).
+ *
+ * Opslag:
+ *   999802  { vk: { sp, spp, years, pn, pgn, at } }   verkoop per artikelgroep × maand (en per productiemaand) – admin/user
+ *   999801  { vkk: { klant: [...] } }                   verkoop per klant (enkel klanten met klachten) – bron voor de VT-blokken
+ *   VT-blokken: veld ksv = de verkoop van de klanten van die VT (ook voor verkopers en directeurs)
+ * Rij = [jaar, maand, artikelgroep, productgroep, omzet, stuks, orders, –, –, geannuleerd, credit, product-ID]
+ * Klant-rij = [jaar, maand, artikelgroep, productgroep, omzet, orders, geannuleerd, credit, product-ID]
+ */
+'use strict';
+
+const VK_VT = '999802', VKK_VT = '999801';
+const VK_RESERVED = new Set(['999800', VKK_VT, VK_VT]);
+
+function vkBuild(sheets, klanten) {
+  const S = sheets.P00_VERKOOP; if (!S) return null;
+  const H = Object.fromEntries(S.hdr.map((h, i) => [h, i]));
+  const n = (v) => { const x = Number(v); return Number.isFinite(x) ? x : 0; };
+  // productgroep per artikelgroep/product: PRODUCTEN (opzoeklijsten) of L3_PRODUCTGROEPEN
+  const pgOf = {}, pn = {}, pgn = {};
+  const rowsOf = (s) => (s ? s.rows.map((r) => Object.fromEntries(s.hdr.map((h, i) => [h, r[i]]))) : []);
+  for (const r of rowsOf(sheets.L3_PRODUCTGROEPEN)) { const a = n(r.ARTGROEP); const pg = String(r.PRODUCTGROEP ?? '').trim(); if (a && pg && !pgOf[a]) pgOf[a] = pg; if (pg) pgn[pg] = String(r.PG_NL ?? '').trim(); }
+  for (const r of rowsOf(sheets.PRODUCTEN || sheets.L2_PRODUCTEN)) { const c = n(r.PRODUCT_ID); if (!c) continue; pn[c] = String(r.NAAM_NL ?? '').trim(); const pg = String(r.PRODUCTGROEP ?? '').trim(); if (pg) { pgOf[c] = pg; if (r.PRODUCTGROEP_NAAM) pgn[pg] = String(r.PRODUCTGROEP_NAAM).trim(); } }
+  // 1. per order × artikelgroep, één firma (W > B > H, zoals bij de productdata)
+  const PR = { W: 1, B: 2, H: 3, I: 4 };
+  const best = new Map();
+  for (const r of S.rows) {
+    const o = n(r[H.ORDERNR]), ag = n(r[H.ARTGROEP]); if (!o || !ag) continue;
+    const k = o + '|' + ag, pr = PR[String(r[H.BRON] ?? '').trim()] || 9;
+    const cur = best.get(k); if (cur && cur.pr <= pr) continue;
+    best.set(k, { pr, r });
+  }
+  // 2. optellen
+  const sp = new Map(), spp = new Map(), kl = {}, years = {};
+  const add = (map, key, base, om, st, ok, an, cr) => {
+    let e = map.get(key); if (!e) map.set(key, (e = base));
+    e[4] += om; if (ok) { e[5] += st; e[6] += 1; } if (an) e[9] += 1; if (cr) e[10] += 1;
+  };
+  const ymd = (v) => { const x = n(v); return x > 19000101 ? [Math.floor(x / 10000), Math.floor(x / 100) % 100] : null; };
+  const dmy = (v) => { const x = Math.round(n(v)); if (x < 1010000) return null; const y = x % 10000, m = Math.floor(x / 10000) % 100; return y > 1990 && m >= 1 && m <= 12 ? [y, m] : null; };
+  for (const { r } of best.values()) {
+    const ag = n(r[H.ARTGROEP]), pid = n(r[H.PRODUCT_ID]) || ag, st = n(r[H.STUKS_NETTO]), om = Math.round(n(r[H.OMZET_NETTO]) * 100) / 100;
+    const d = ymd(r[H.EERSTE_BOEKING]); if (!d) continue;
+    const ok = st > 0 && om > 0, an = st <= 0, cr = st > 0 && om <= 0;
+    const pg = pgOf[ag] || pgOf[pid] || '';
+    add(sp, `${d[0]}|${d[1]}|${ag}|${pid}`, [d[0], d[1], ag, pg, 0, 0, 0, null, null, 0, 0, pid], om, st, ok, an, cr);
+    const p = H.PRODUCTIEDATUM != null ? dmy(r[H.PRODUCTIEDATUM]) : null;
+    if (p) add(spp, `${p[0]}|${p[1]}|${ag}|${pid}`, [p[0], p[1], ag, pg, 0, 0, 0, null, null, 0, 0, pid], om, st, ok, an, cr);
+    const y = years[d[0]] || (years[d[0]] = [0, 0, 0, 0, 0]); if (ok) { y[0]++; y[1] += st; } y[2] += om; if (an) y[3]++; if (cr) y[4]++;
+    const key = `${String(r[H.BRON] ?? '').trim()}-${n(r[H.KLANTNR])}`;
+    if (klanten && klanten.has(key)) {
+      const m = kl[key] || (kl[key] = new Map()); const kk = `${d[0]}|${d[1]}|${ag}|${pid}`;
+      let e = m.get(kk); if (!e) m.set(kk, (e = [d[0], d[1], ag, pg, 0, 0, 0, 0, pid]));
+      e[4] += om; if (ok) e[5] += 1; if (an) e[6] += 1; if (cr) e[7] += 1;
+    }
+  }
+  const round = (a) => { for (const x of a) x[4] = Math.round(x[4] * 100) / 100; return a; };
+  const vkk = {}; for (const [k, m] of Object.entries(kl)) vkk[k] = round([...m.values()]);
+  for (const v of Object.values(years)) v[2] = Math.round(v[2]);
+  return { vk: { v: 1, at: new Date().toISOString(), sp: round([...sp.values()]), spp: round([...spp.values()]), years, pn, pgn, rows: best.size }, vkk };
+}
+
+// Verkoop van de klanten in een lijst klachten (voor het blok van één VT)
+function vkKlantSubset(vkk, rows) {
+  if (!vkk) return null; const out = {};
+  for (const r of rows) if (vkk[r.klant] && !out[r.klant]) out[r.klant] = vkk[r.klant];
+  return out;
+}
+
+// Een datablok ophalen zoals het online staat (eerst uit de browseropslag)
+async function vkGetChunk(vt) {
+  const c = META && META.chunks && META.chunks[vt]; if (!c) return null;
+  const cached = await DB.get('c:' + vt);
+  if (cached && cached.h === c.h) return cached.rows;
+  const res = await apiBinary('chunk_get', { vt });
+  const payload = JSON.parse(await gunzip(await res.arrayBuffer()));
+  DB.set('c:' + vt, { h: c.h, rows: payload });
+  return payload;
+}
+
+// Vergelijking van de bronnen (Financieel): orders en omzet volgens de telregel en volgens de BI-voorfacturatie
+function vkSum(arr, R, match) {
+  const s = { orders: 0, omzet: 0, annul: 0, credit: 0, n: 0 };
+  if (!arr) return s;
+  for (const x of arr) {
+    const mi = x[0] * 12 + (x[1] - 1); if (mi < R.m0 || mi > R.m1 || !match(x)) continue;
+    s.orders += x[6] || 0; s.omzet += x[4] || 0; s.annul += x[9] || 0; s.credit += x[10] || 0; s.n++;
+  }
+  return s;
+}
