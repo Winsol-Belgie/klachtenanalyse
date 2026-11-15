@@ -369,9 +369,20 @@ window.setPiData = function (parts) {
   const fams = new Map(), agFam = new Map(), byOrder = new Map();
   for (const p of parts) {
     const f = Object.assign({}, p, { col: Object.fromEntries(p.ks.map((k, i) => [k, PI_OFS + i])) });
+    if (typeof PF !== 'undefined' && PF) {
+      // productindeling (pf.js): combi-orders splitsen per type; kenmerk "Product" = subproduct volgens PRODUCTFILTER.xlsx
+      f.u = pfSplitUnits(p.u);
+      const ci = f.col.prod;
+      if (ci != null) {
+        const names = p.d.prod.slice(); const pos = new Map(names.map((n, k) => [n, k]));
+        const at = (nm) => { let k = pos.get(nm); if (k == null) { k = names.length; names.push(nm); pos.set(nm, k); } return k; };
+        f.u = f.u.map((row) => { const sb = pfUnitSub(row); if (!sb) return row; const x = row.slice(); x[ci] = at(pfSubLabel(sb)); return x; });
+        f.d = Object.assign({}, p.d, { prod: names });
+      }
+    }
     fams.set(p.f, f);
     for (const ag of p.ags) agFam.set(String(ag), f);
-    for (const row of p.u) { let l = byOrder.get(row[0]); if (!l) byOrder.set(row[0], (l = [])); l.push([f, row]); }
+    for (const row of f.u) { let l = byOrder.get(row[0]); if (!l) byOrder.set(row[0], (l = [])); l.push([f, row]); }
   }
   window.PI = { fams, agFam, byOrder, agPg: null, at: parts.reduce((m, p) => (p.at && p.at > m ? p.at : m), '') };
   if (typeof window.showPiInfo === 'function') window.showPiInfo();
@@ -389,10 +400,13 @@ function agPg() {
 const piVal = (f, row, k) => { const c = f.col[k]; return c == null ? PI_NA : f.d[k][row[c]]; };
 function pkUnit(r) {
   let u = PU.get(r); if (u) return u;
-  const f = PI.agFam.get(String(r.prod)) || null; let row = null;
-  if (f) for (const o of [r.rootOrder, r.order, r.ntrOrder]) {
+  // familie volgens het toegewezen AS400-product; met de productindeling: elke familie waarvan de artikelgroep bij hetzelfde product hoort
+  const hasPf = typeof PF !== 'undefined' && !!PF;
+  let f = PI.agFam.get(String(r.prodA != null ? r.prodA : r.prod)) || PI.agFam.get(String(r.prod)) || null; let row = null;
+  for (const o of [r.rootOrder, r.order, r.ntrOrder]) {
     if (!o) continue; const l = PI.byOrder.get(Number(o)); if (!l) continue;
-    const hit = l.find((x) => x[0] === f); if (hit) { row = hit[1]; break; }
+    const hit = l.find((x) => x[0] === f) || (hasPf ? l.find((x) => pfAgProd(x[1][3]) === String(r.prod)) : null);
+    if (hit) { f = hit[0]; row = hit[1]; break; }
   }
   u = [f, row]; PU.set(r, u); return u;
 }
@@ -403,8 +417,11 @@ window.pkSync = function () {
   if (!window.PI) { PKS = { fams: [], keys: [] }; PKF.clear(); return; }
   const all = [...PI.fams.values()];
   let fams = all;
-  if (F.prod.size) fams = all.filter((f) => f.ags.some((a) => F.prod.has(String(a))));
-  else if (F.pg.size) { const ap = agPg(); fams = all.filter((f) => f.ags.some((a) => F.pg.has(ap.get(String(a))))); }
+  const hasPf = typeof PF !== 'undefined' && !!PF;
+  const prodOf = (a) => (hasPf ? pfAgProd(a) : String(a));
+  if (F.prod.size) fams = all.filter((f) => f.ags.some((a) => F.prod.has(prodOf(a))));
+  else if (F.pg.size) { const ap = agPg(); fams = all.filter((f) => f.ags.some((a) => F.pg.has((hasPf && pfAgPg(a)) || ap.get(String(a))))); }
+  if (hasPf && F.wd === 'only') fams = []; // de productdata bevat enkel volwaardige producten
   let keys;
   if (fams.length === 1) keys = fams[0].ks.slice();
   else { const s = new Set(); for (const f of fams) for (const k of f.ks) if (PI_KEN[k] && PI_KEN[k].shared) s.add(k); keys = Object.keys(PI_KEN).filter((k) => s.has(k)); }
@@ -426,13 +443,17 @@ function eachUnit(fn, opt) {
   const o = opt || {};
   const y0 = !o.noPeriod && F.from != null ? ymOf(F.from) : 0, y1 = !o.noPeriod && F.to != null ? ymOf(F.to) : 999999;
   const ap = F.pg.size && !F.prod.size ? agPg() : null;
+  const hasPf = typeof PF !== 'undefined' && !!PF;
+  const prodOf = (a) => (hasPf ? pfAgProd(a) : String(a));
+  const pgOf = (a) => (hasPf && pfAgPg(a)) || ap.get(String(a));
   const kf = [...PKF].filter(([k]) => k !== o.skipKey);
   for (const f of PKS.fams) {
     const cols = kf.map(([k, set]) => [f.col[k], set, f.d[k]]);
     for (const row of f.u) {
       if (row[1] < y0 || row[1] > y1) continue;
-      if (F.prod.size && !F.prod.has(String(row[3]))) continue;
-      if (ap && !F.pg.has(ap.get(String(row[3])))) continue;
+      if (F.prod.size && !F.prod.has(prodOf(row[3]))) continue;
+      if (ap && !F.pg.has(pgOf(row[3]))) continue;
+      if (hasPf && F.sub.size && !F.sub.has(String(pfUnitSub(row)))) continue;
       let ok = true;
       for (const [c, set, d] of cols) if (!set.has(c == null ? PI_NA : d[row[c]])) { ok = false; break; }
       if (ok) fn(f, row);
@@ -643,32 +664,38 @@ const PI_NEED = new Set(PI_FAMS.flatMap((f) => f.sheets).concat(['P00_VERKOOPSTA
 function showPiInfo() {
   const el = $('prodLast'); if (!el) return;
   const c = META && META.chunks ? Object.keys(META.chunks).filter(isPiVt) : [];
+  if (typeof pfRenderAdmin === 'function') pfRenderAdmin();
   setMsg('prodLast', c.length ? esc(t('prodLast', { n: c.length, date: window.PI && PI.at ? new Date(PI.at).toLocaleString(currentUiLang() + '-BE') : '?' })) : esc(t('prodNone')));
 }
 async function piPrepare(files) {
   PI_PENDING = null; $('prodUploadBtn').disabled = true; setMsg('prodStatus', '');
   $('prodDrop').classList.remove('has-file');
   try {
-    const sheets = {};
+    const sheets = {}, seen = []; let pfNew = null;
     // Opzoeklijsten eerst, dan de motoren (tabblad Definitief gaat voor), dan de grote bestanden.
     const list = [...files].sort((a, b) => a.size - b.size);
     for (const file of list) {
       setLoading(true, t('prodReading', { file: file.name }));
       await new Promise((r) => setTimeout(r, 30));
       const buf = await file.arrayBuffer();
-      const names = XLSX.read(buf, { type: 'array', bookSheets: true }).SheetNames.filter((n) => PI_NEED.has(n.toUpperCase()));
+      if (!buf.byteLength) { seen.push(`${file.name}: ${t('prodEmptyFile')}`); continue; }
+      const all = XLSX.read(buf, { type: 'array', bookSheets: true }).SheetNames;
+      if (typeof pfIsWorkbook === 'function' && pfIsWorkbook(all)) { pfNew = pfParse(XLSX.read(buf, { type: 'array' }), XLSX); seen.push(`${file.name}: ${t('pfRead')}`); continue; }
+      const names = all.filter((n) => PI_NEED.has(n.toUpperCase()));
+      seen.push(`${file.name}: ${names.length} / ${all.length}`);
       if (!names.length) continue;
       const wb = XLSX.read(buf, { type: 'array', dense: true, sheets: names, cellFormula: false, cellHTML: false, cellText: false, cellStyles: false });
       piFindSheets(wb, XLSX, sheets);
     }
+    const onlyPf = !!pfNew && !Object.keys(sheets).some((k) => /^P\d\d_/.test(k));
     const miss = [];
-    if (!sheets.P00_VERKOOPSTAT) miss.push('P00_VERKOOPSTAT (Verkoopstats.xlsm)');
-    if (!sheets.MOTOREN) miss.push('MOTOREN / Definitief (PRODUCTINFO_OPZOEKLIJSTEN.xlsx)');
-    if (!PI_FAMS.some((f) => f.sheets.some((s) => sheets[s]))) miss.push('P01…P38 (PRODUCTINFO_DATA.xlsm)');
-    if (miss.length) throw new Error(t('prodMissing', { list: miss.join(', ') }));
+    if (onlyPf) { /* enkel de productindeling */ } else if (!sheets.P00_VERKOOPSTAT) miss.push('P00_VERKOOPSTAT (Verkoopstats.xlsm)');
+    if (!onlyPf && !sheets.MOTOREN) miss.push('MOTOREN / Definitief (PRODUCTINFO_OPZOEKLIJSTEN.xlsx)');
+    if (!onlyPf && !PI_FAMS.some((f) => f.sheets.some((s) => sheets[s]))) miss.push('P01…P38 (PRODUCTINFO_DATA.xlsm)');
+    if (miss.length) throw new Error(t('prodMissing', { list: miss.join(', ') }) + ' ' + t('prodSeen', { list: seen.join(' · ') || '–' }));
     setLoading(true, t('prodBuilding'));
     await new Promise((r) => setTimeout(r, 30));
-    const built = piBuild(sheets);
+    const built = onlyPf ? { fams: [] } : piBuild(sheets);
     const at = new Date().toISOString();
     const oldChunks = (META && META.available && META.chunks) || {};
     const chunks = {}, changed = [];
@@ -682,11 +709,17 @@ async function piPrepare(files) {
       chunks[vt] = { n: 0, h, bytes: old && old.h === h ? old.bytes : 0 };
       if (!old || old.h !== h) changed.push({ vt, json: JSON.stringify(p), payload: p });
     }
-    const removed = Object.keys(oldChunks).filter((vt) => isPiVt(vt) && !chunks[vt]);
-    PI_PENDING = { chunks, changed, nothing: !changed.length && !removed.length };
+    const removed = onlyPf ? [] : Object.keys(oldChunks).filter((vt) => isPiVt(vt) && !chunks[vt]);
+    if (pfNew) { // productindeling: eigen blok, voor alle gebruikers
+      const h = await sha(JSON.stringify({ ...pfNew, at: '' })); const old = oldChunks[PF_VT];
+      chunks[PF_VT] = { n: 0, h, bytes: old && old.h === h ? old.bytes : 0 };
+      if (!old || old.h !== h) changed.push({ vt: PF_VT, json: JSON.stringify({ pf: pfNew }), payload: { pf: pfNew } });
+    }
+    PI_PENDING = { chunks, changed, onlyPf, nothing: !changed.length && !removed.length };
     $('prodDrop').classList.add('has-file');
-    const missSheets = PI_FAMS.filter((f) => !f.sheets.some((s) => sheets[s])).map((f) => f.label);
-    setMsg('prodStatus', esc(t('prodBuilt', { units: nf.format(units), fams: built.fams.length, spec: fmtPct(spec, units), chunks: changed.length, total: built.fams.length })) +
+    const missSheets = onlyPf ? [] : PI_FAMS.filter((f) => !f.sheets.some((s) => sheets[s])).map((f) => f.label);
+    setMsg('prodStatus', (onlyPf ? '' : esc(t('prodBuilt', { units: nf.format(units), fams: built.fams.length, spec: fmtPct(spec, units), chunks: changed.length, total: built.fams.length }))) +
+      (pfNew ? (onlyPf ? '' : '<br>') + esc(t('pfBuilt', { p: pfNew.order.length, r: Object.keys(pfNew.r).length, c: Object.keys(pfNew.combi).length })) : '') +
       (missSheets.length ? '<br>' + esc(t('prodNoSheet', { list: missSheets.join(', ') })) : '') + (PI_PENDING.nothing ? '<br>' + esc(t('diffNothing')) : ''), PI_PENDING.nothing ? 'ok' : '');
     $('prodUploadBtn').disabled = PI_PENDING.nothing;
   } catch (e) {
@@ -713,7 +746,7 @@ async function piUpload() {
     const { ok: mOk, data: m } = await apiRequest({ mode: 'data_meta' });
     if (!mOk || !m.available) throw new Error(t('prodNeedKlachten'));
     const chunks = {};
-    for (const [vt, c] of Object.entries(m.chunks)) if (!isPiVt(vt)) chunks[vt] = c;
+    for (const [vt, c] of Object.entries(m.chunks)) if (!isPiVt(vt) || P.onlyPf) chunks[vt] = c; // enkel de indeling: productblokken behouden
     Object.assign(chunks, P.chunks);
     const md = m.diff || {};
     const { ok, status, data } = await apiRequest({ mode: 'data_commit', chunks, fileName: m.fileName, fileDate: m.fileDate, diff: { new: md.new || 0, changed: md.changed || 0, removed: md.removed || 0 } });

@@ -66,7 +66,8 @@ function salesPg(prod) {
   }
   return SPG.get(prod) || null;
 }
-function prodMatch(x) { // x = [y, m, prod, pg, omzet, aantal, orders]
+function prodMatch(x) { // x = [y, m, prod, pg, omzet, aantal, orders, subproduct, webshop/diversen]
+  if (typeof pfSalesMatch === 'function' && !pfSalesMatch(x)) return false;
   if (F.prod.size) return F.prod.has(String(x[2]));
   if (F.pg.size) return F.pg.has(x[3]);
   return true;
@@ -155,7 +156,8 @@ function renderFin() {
   // ── Kerncijfers ──
   const rows = finRows(mode);
   const teller = tellerOf(rows);
-  const cost = rows.reduce((s, r) => s + r.cost, 0);
+  const pc = typeof pfCostRows === 'function' ? pfCostRows(rows) : { rows, extra: 0 }; // webshop/diversen: kost telt altijd mee
+  const cost = pc.rows.reduce((s, r) => s + r.cost, 0);
   const den = finDenom(mode, R, null);
   const ratio = ratioOf(teller, den.orders);
   const kp = den.omzet > 0 ? (cost / den.omzet) * 100 : null;
@@ -165,7 +167,7 @@ function renderFin() {
     { l: tellerLabel(), v: nf.format(teller), c: t('finCalcTeller', { n: nf.format(rows.length) }) + (noOrder ? ' ' + t('finCalcNoOrder', { n: nf.format(noOrder) }) : '') },
     { l: t('finKSold'), v: nf.format(den.orders), c: dl },
     { l: ratioLabel(), v: fpct(ratio).replace('%', UI.finTeller === 'orders' ? '%' : ''), c: `${nf.format(teller)} / ${nf.format(den.orders)}` },
-    { l: t('finKCost'), v: eur.format(cost), c: t('finCalcCost', { n: nf.format(rows.length) }) },
+    { l: t('finKCost'), v: eur.format(cost), c: t('finCalcCost', { n: nf.format(pc.rows.length) }) + (pc.extra ? ' ' + t('pfCostExtra', { v: eur.format(pc.extra) }) : '') },
     { l: t('finKOmzet'), v: eur.format(den.omzet), c: dl },
     { l: t('finKCostPct'), v: fpct(kp), c: `${eur.format(cost)} / ${eur.format(den.omzet)}` },
   ];

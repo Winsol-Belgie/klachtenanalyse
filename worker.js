@@ -124,7 +124,9 @@ function cleanVt(v) {
   return /^\d{1,6}$/.test(s) ? String(Number(s)) : null;
 }
 
+const PUBLIC_VT = '999800'; // productindeling (PRODUCTFILTER.xlsx): voor alle gebruikers, geen gevoelige gegevens
 function mayReadVt(session, vt) {
+  if (String(vt) === PUBLIC_VT) return true;
   if (!SCOPED_ROLES.includes(session.role)) return true;
   return (session.vts || []).includes(String(vt));
 }

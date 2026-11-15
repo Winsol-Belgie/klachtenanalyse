@@ -349,7 +349,7 @@ function buildData(sheets, fileName, fileDate) {
 
 /* ───────────── Toestand ───────────── */
 let DATA = null;          // { rows, fileName, fileDate }
-const F = { from: null, to: null, pg: new Set(), prod: new Set(), tree: new Set(), ntr: new Set(), fout: new Set(), klant: new Set(), status: new Set(), vert: new Set(), regio: new Set(), open: '', info: 'excl', actie: new Set(), vervolg: '', text: '' };
+const F = { from: null, to: null, pg: new Set(), prod: new Set(), sub: new Set(), wd: '', tree: new Set(), ntr: new Set(), fout: new Set(), klant: new Set(), status: new Set(), vert: new Set(), regio: new Set(), open: '', info: 'excl', actie: new Set(), vervolg: '', text: '' };
 let HIDDEN_YEARS = new Set(); try { HIDDEN_YEARS = new Set(JSON.parse(localStorage.getItem('kl_hiddenYears') || '[]')); } catch { /* geen opslag */ }
 const saveHidden = () => { try { localStorage.setItem('kl_hiddenYears', JSON.stringify([...HIDDEN_YEARS])); } catch { /* geen opslag */ } };
 const UI = { report: 'klachten', finTeller: 'orders', finGran: 'Q', finAxis: 'klacht', finWin12: false, finCurve: 'ratio', mode: 'time', cumGran: 'W', target: '', gran: 'M', measure: 'n', split: '', page: 0, sort: { key: 'd', dir: -1 }, treeLevel: 3 };
@@ -447,7 +447,9 @@ async function loadFromServer(retry = true) {
     });
     // Een blok is een lijst klachten (oud formaat) of { rows, ks } / { sp } (sinds de verkoopdata).
     const rows = [], klantSales = {}, piParts = []; let sp = null;
+    if (typeof PF !== 'undefined') PF = null;
     for (const p of parts) {
+      if (p && p.pf) { PF = p.pf; continue; } // productindeling (pf.js)
       if (Array.isArray(p)) { rows.push(...p); continue; }
       if (p.pi) { piParts.push(p.pi); continue; } // productkenmerken (prod.js)
       if (p.rows) rows.push(...p.rows);
@@ -500,6 +502,8 @@ function prepKlantSales(sales) {
 }
 function applyData(data) {
   prepKlantSales(data.sales);
+  data.allRows = data.rows; // alle klachten zoals opgeladen (voor de vergelijking bij een nieuwe upload)
+  if (typeof pfApply === 'function') pfApply(data); // productindeling: codes omzetten, verborgen codes weg
   DATA = data;
   indexDossiers(data.rows);
   renderDataInfo();
@@ -591,7 +595,7 @@ async function prepareUpload(file) {
     const rows = built.rows.sort((a, b) => a.id - b.id);
     for (const r of rows) r.fp = rowFp(r);
     // Vergelijken met wat online staat (de admin ziet altijd alle data).
-    const old = new Map((DATA ? DATA.rows : []).map((r) => [r.id, r.fp]));
+    const old = new Map((DATA ? DATA.allRows || DATA.rows : []).map((r) => [r.id, r.fp]));
     const diff = { new: [], changed: [], removed: [] };
     const seen = new Set();
     for (const r of rows) { seen.add(r.id); const f = old.get(r.id); if (f == null) diff.new.push(r.id); else if (f !== r.fp) diff.changed.push(r.id); }
@@ -618,7 +622,7 @@ async function prepareUpload(file) {
       if (!oldChunks[vt] || oldChunks[vt].h !== h) changed.push({ vt, json, payload });
     }
     // Productkenmerken (prod.js) staan in eigen blokken: die blijven ongewijzigd bij het opladen van de klachten.
-    if (typeof isPiVt === 'function') for (const [vt, c] of Object.entries(oldChunks)) if (isPiVt(vt)) chunks[vt] = c;
+    if (typeof isPiVt === 'function') for (const [vt, c] of Object.entries(oldChunks)) if (isPiVt(vt) || vt === '999800') chunks[vt] = c;
     const removedVts = Object.keys(oldChunks).filter((vt) => !chunks[vt]);
     PENDING = { chunks, changed, diff, fileName: file.name, fileDate: file.lastModified, nothing: !changed.length && !removedVts.length };
     $('dataDrop').classList.add('has-file');
@@ -793,7 +797,12 @@ const byLabel = (a, b) => a.label.localeCompare(b.label, 'nl');
 
 function buildFilters() {
   makeMS('pg', { presets: PG_PRESETS, items: () => countBy((r) => [[r.pg, `${r.pgNaam}${r.pg ? ' (' + r.pg + ')' : ''}`]]).sort(byCnt) });
-  makeMS('prod', { items: () => countBy((r) => [[String(r.prod), `${r.prodNaam} (${r.prod})`]]).sort(byCnt) });
+  makeMS('prod', { items: () => countBy((r) => [[String(r.prod), PF ? r.prodNaam : `${r.prodNaam} (${r.prod})`]]).sort(byCnt) });
+  // productindeling (pf.js): subproduct en webshop/diversen
+  const hasPf = typeof PF !== 'undefined' && !!PF;
+  $('fSubBox').hidden = !hasPf; $('fWdBox').hidden = !hasPf;
+  if (hasPf) makeMS('sub', { items: () => countBy((r) => (r.pfSubs || []).map((s) => [String(s), `${r.prodNaam} – ${pfSubLabel(s)}`])).sort(byLabel) });
+  else { F.sub.clear(); F.wd = ''; delete MS.sub; }
   makeMS('ntr', { items: () => countBy((r) => [[String(r.ntr), ntrLabel(r)]]).sort((a, b) => num(a.v) - num(b.v)) });
   makeMS('fout', { items: () => countBy((r) => (r.fout ? [[String(r.fout), `${r.fout} – ${r.foutNaam}`]] : [])).sort((a, b) => num(a.v) - num(b.v)) });
   makeMS('klant', { limit: 200, items: () => countBy((r) => [[r.klant, `${r.klantNaam || t('nameUnknown')} – ${FIRMA[r.firma] ? r.firma + ' ' : ''}${r.klnr}`]]).sort(byCnt) });
@@ -839,6 +848,7 @@ function matches(r, skip) {
   if (F.vervolg === 'vervolg' && !r.vervolg) return false;
   if (F.vervolg === 'ander' && !r.andereOpOrder) return false;
   if (F.info === 'only' && !r.info) return false;
+  if (typeof pfMatch === 'function' && !pfMatch(r, skip)) return false;
   if (skip !== 'pk' && typeof pkMatch === 'function' && !pkMatch(r)) return false;
   if (F.open === 'open' && !r.open) return false;
   if (F.open === 'closed' && r.open) return false;
@@ -891,7 +901,7 @@ $('repTabs').addEventListener('click', (e) => {
 function renderChips() {
   const c = []; const add = (label, clear, tip, key) => c.push({ label, clear, tip, key });
   if (F.from != null || F.to != null) add(`${t('chipPeriod')} ${F.from != null ? fmtDate(F.from) : '…'} – ${F.to != null ? fmtDate(F.to) : '…'}`, null);
-  const names = { pg: t('lbl_pg'), prod: t('lbl_prod'), tree: 'TREE', ntr: 'NTR', fout: t('chipFout'), klant: t('lbl_klant'), status: t('lbl_status'), vert: t('chipVt'), regio: t('lbl_regio'), actie: t('chipActie') };
+  const names = { pg: t('lbl_pg'), prod: t('lbl_prod'), sub: t('lbl_sub'), tree: 'TREE', ntr: 'NTR', fout: t('chipFout'), klant: t('lbl_klant'), status: t('lbl_status'), vert: t('chipVt'), regio: t('lbl_regio'), actie: t('chipActie') };
   for (const k of Object.keys(names)) {
     if (!F[k].size || !MS[k]) continue;
     const st = MS[k], sel = [...F[k]], lab = (v) => st.labelOf(v);
@@ -907,6 +917,7 @@ function renderChips() {
     add(`${names[k]}: ${txt}`, () => { F[k].clear(); MS[k].syncBtn(); }, tip, k);
   }
   if (F.open) add(F.open === 'open' ? t('onlyOpen') : t('onlyClosed'), () => { F.open = ''; $('fOpen').value = ''; });
+  if (F.wd) add(F.wd === 'excl' ? t('pfWdExcl') : t('pfWdOnly'), () => { F.wd = ''; $('fWd').value = ''; });
   if (F.vervolg) add(t({ first: 'vvFirst', vervolg: 'vvOnly', ander: 'vvAnder' }[F.vervolg]), () => { F.vervolg = ''; $('fVervolg').value = ''; });
   if (F.info !== 'excl') add(F.info === 'only' ? t('infoOnly') : t('chipInfoIncl'), () => { F.info = 'excl'; $('fInfo').value = 'excl'; });
   if (F.text) add(t('chipSearch', { q: F.text }), () => { F.text = ''; $('fText').value = ''; });
@@ -923,8 +934,9 @@ function renderChips() {
   }));
   const ca = $('clearAll');
   if (ca) ca.addEventListener('click', () => {
-    for (const k of Object.keys(names)) { F[k].clear(); MS[k].syncBtn(); }
+    for (const k of Object.keys(names)) { F[k].clear(); if (MS[k]) MS[k].syncBtn(); }
     if (typeof pkClear === 'function') pkClear();
+    F.wd = ''; $('fWd').value = '';
     F.open = ''; F.info = 'excl'; $('fInfo').value = 'excl'; F.vervolg = ''; $('fVervolg').value = ''; F.text = ''; $('fOpen').value = ''; $('fText').value = ''; UI.page = 0; update();
   });
 }
@@ -940,7 +952,8 @@ function renderKpi() {
   }
   $('kTotal').textContent = nf.format(n);
   $('kOpen').textContent = nf.format(open);
-  $('kCost').textContent = eur.format(cost);
+  const pfc = typeof pfCostRows === 'function' ? pfCostRows([]) : { extra: 0 }; // webshop/diversen weggelaten: kost telt toch mee
+  $('kCost').innerHTML = esc(eur.format(cost + pfc.extra)) + (pfc.extra ? ` <small title="${esc(t('pfCostExtraTip'))}">${esc(t('pfCostExtra', { v: eur.format(pfc.extra) }))}</small>` : '');
   $('kLead').textContent = leadN ? nf.format(Math.round(lead / leadN)) : '–';
   $('kTree').textContent = n ? Math.round((withTree / n) * 100) + '%' : '–';
   const dos = new Set(); let iv = 0, vv = 0, ao = 0;
@@ -1335,6 +1348,7 @@ $('dFrom').addEventListener('change', (e) => { F.from = dayFromIso(e.target.valu
 $('dTo').addEventListener('change', (e) => { F.to = dayFromIso(e.target.value); document.querySelectorAll('#quick button').forEach((b) => b.classList.remove('on')); UI.page = 0; update(); });
 $('quick').addEventListener('click', (e) => { const q = e.target.dataset.q; if (q) { quickPeriod(q); UI.page = 0; update(); } });
 $('fOpen').addEventListener('change', (e) => { F.open = e.target.value; UI.page = 0; update(); });
+$('fWd').addEventListener('change', (e) => { F.wd = e.target.value; UI.page = 0; update(); });
 $('fInfo').addEventListener('change', (e) => { F.info = e.target.value; UI.page = 0; update(); });
 $('fVervolg').addEventListener('change', (e) => { F.vervolg = e.target.value; UI.page = 0; update(); });
 let tmr; $('fText').addEventListener('input', (e) => { clearTimeout(tmr); tmr = setTimeout(() => { F.text = e.target.value.trim(); F.textLc = F.text.toLowerCase(); F.textOrd = /^[\d\s.\-\/]+$/.test(F.text) && F.text.replace(/\D/g, '').length >= 4 ? F.text.replace(/\D/g, '') : ''; UI.page = 0; update(); }, 250); });
