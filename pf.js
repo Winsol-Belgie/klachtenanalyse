@@ -84,7 +84,8 @@ function pfCombiSubs(order) { const c = PF && PF.combi[String(order)]; return c 
 function pfSubsFromOrder(r, prod) {
   for (const o of [r.rootOrder, r.order, r.ntrOrder]) {
     if (!o) continue;
-    const cs = pfCombiSubs(o); if (cs && cs.length) return cs;
+    const so = pfResolve('586');
+    const cs = so && String(so.prod) === String(prod) ? pfCombiSubs(o) : null; if (cs && cs.length) return cs; // combi-lijst enkel voor SO!
     if (typeof PI === 'undefined' || !PI) continue;
     const l = PI.byOrder.get(Number(o)); if (!l) continue;
     for (const [, row] of l) {

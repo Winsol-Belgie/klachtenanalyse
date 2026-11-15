@@ -730,10 +730,11 @@ function makeMS(key, opts) {
     ${opts.presets ? `<div class="ms-presets">${Object.keys(opts.presets).map((n) => `<button type="button" class="btn-outline ms-preset" data-p="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : ''}
     <div class="ms-foot"><span class="info"></span><span class="ms-acts"><button type="button" class="btn-outline ms-all" title="${esc(t('msAllTip'))}">${esc(t('msAll'))}</button><button type="button" class="btn-outline ms-clear">${esc(t('msClear'))}</button></span></div></div>`;
   const btn = host.querySelector('.ms-btn'), list = host.querySelector('.ms-list'), search = host.querySelector('input[type=search]'), info = host.querySelector('.info');
-  const st = { key, opts, host, items: opts.items() };
-  const labelOf = new Map(st.items.map((i) => [i.v, i.label]));
-  st.labelOf = (v) => labelOf.get(v) || v;
-  st.total = st.items.length;
+  const st = { key, opts, host };
+  // Keuzelijst opnieuw opbouwen (getrapte filters: Product volgt Productgroep, Subproduct volgt Product)
+  st.refresh = () => { st.items = opts.items(); st.lab = new Map(st.items.filter((i) => !i.hdr).map((i) => [i.v, i.label])); st.total = st.lab.size; };
+  st.refresh();
+  st.labelOf = (v) => st.lab.get(v) || v;
   const render = () => {
     const q = search.value.trim().toLowerCase();
     const limit = opts.limit || 400;
@@ -741,14 +742,16 @@ function makeMS(key, opts) {
     const sel = F[key];
     // geselecteerde eerst tonen
     const items = q ? st.items.filter((i) => i.search.includes(q)) : st.items;
-    const ordered = sel.size ? [...items.filter((i) => sel.has(i.v)), ...items.filter((i) => !sel.has(i.v))] : items;
+    const ordered = sel.size && !opts.grouped ? [...items.filter((i) => sel.has(i.v)), ...items.filter((i) => !sel.has(i.v))] : items;
     for (const i of ordered) {
       if (shown >= limit) break;
-      html += `<label class="ms-item lvl${i.lvl || 1}"><input type="checkbox" value="${esc(i.v)}"${sel.has(i.v) ? ' checked' : ''}><span class="lbl">${esc(i.label)}</span>${i.cnt != null ? `<span class="cnt">${nf.format(i.cnt)}</span>` : ''}</label>`;
+      if (i.hdr) { html += `<div class="ms-hdr">${esc(i.label)}${i.cnt != null ? `<span class="cnt">${nf.format(i.cnt)}</span>` : ''}</div>`; continue; }
+      html += `<label class="ms-item lvl${i.lvl || 1}"><input type="checkbox" value="${esc(i.v)}"${sel.has(i.v) ? ' checked' : ''}><span class="lbl">${esc(i.short || i.label)}</span>${i.cnt != null ? `<span class="cnt">${nf.format(i.cnt)}</span>` : ''}</label>`;
       shown++;
     }
     list.innerHTML = html || `<div class="empty">${esc(t('msNone'))}</div>`;
-    info.textContent = items.length > shown ? t('msShown', { n: shown, total: nf.format(items.length) }) : t('msOptions', { n: nf.format(items.length) });
+    const nItems = items.filter((i) => !i.hdr).length;
+    info.textContent = nItems > shown ? t('msShown', { n: shown, total: nf.format(nItems) }) : t('msOptions', { n: nf.format(nItems) });
   };
   st.render = render;
   st.syncBtn = () => {
@@ -772,7 +775,7 @@ function makeMS(key, opts) {
   host.querySelector('.ms-clear').addEventListener('click', () => { F[key].clear(); st.syncBtn(); render(); UI.page = 0; update(); });
   host.querySelector('.ms-all').addEventListener('click', () => {
     const q = search.value.trim().toLowerCase();
-    for (const i of st.items) if (!q || i.search.includes(q)) F[key].add(i.v);
+    for (const i of st.items) if (!i.hdr && (!q || i.search.includes(q))) F[key].add(i.v);
     st.syncBtn(); render(); UI.page = 0; update();
   });
   host.querySelectorAll('.ms-preset').forEach((b) => b.addEventListener('click', () => {
@@ -797,11 +800,12 @@ const byLabel = (a, b) => a.label.localeCompare(b.label, 'nl');
 
 function buildFilters() {
   makeMS('pg', { presets: PG_PRESETS, items: () => countBy((r) => [[r.pg, `${r.pgNaam}${r.pg ? ' (' + r.pg + ')' : ''}`]]).sort(byCnt) });
-  makeMS('prod', { items: () => countBy((r) => [[String(r.prod), PF ? r.prodNaam : `${r.prodNaam} (${r.prod})`]]).sort(byCnt) });
+  // Getrapt: Product enkel uit de gekozen productgroep(en), Subproduct enkel uit de gekozen product(en), gegroepeerd per product
+  makeMS('prod', { items: () => countBy((r) => (F.pg.size && !F.pg.has(r.pg) ? [] : [[String(r.prod), PF ? r.prodNaam : `${r.prodNaam} (${r.prod})`]])).sort(byCnt) });
   // productindeling (pf.js): subproduct en webshop/diversen
   const hasPf = typeof PF !== 'undefined' && !!PF;
   $('fSubBox').hidden = !hasPf; $('fWdBox').hidden = !hasPf;
-  if (hasPf) makeMS('sub', { items: () => countBy((r) => (r.pfSubs || []).map((s) => [String(s), `${r.prodNaam} – ${pfSubLabel(s)}`])).sort(byLabel) });
+  if (hasPf) makeMS('sub', { grouped: true, items: subItems });
   else { F.sub.clear(); F.wd = ''; delete MS.sub; }
   makeMS('ntr', { items: () => countBy((r) => [[String(r.ntr), ntrLabel(r)]]).sort((a, b) => num(a.v) - num(b.v)) });
   makeMS('fout', { items: () => countBy((r) => (r.fout ? [[String(r.fout), `${r.fout} – ${r.foutNaam}`]] : [])).sort((a, b) => num(a.v) - num(b.v)) });
@@ -867,8 +871,38 @@ function matches(r, skip) {
   return true;
 }
 
+// Subproducten gegroepeerd per product (kop = product, niet aan te vinken)
+function subItems() {
+  const g = new Map();
+  for (const r of DATA.rows) {
+    if (!r.pfSubs || !r.pfSubs.length) continue;
+    if (F.pg.size && !F.pg.has(r.pg)) continue;
+    if (F.prod.size && !F.prod.has(String(r.prod))) continue;
+    let e = g.get(r.prod); if (!e) g.set(r.prod, (e = { naam: r.prodNaam, n: 0, subs: new Map() })); e.n++;
+    for (const s of r.pfSubs) e.subs.set(String(s), (e.subs.get(String(s)) || 0) + 1);
+  }
+  const out = [];
+  for (const [p, e] of [...g].sort((a, b) => a[1].naam.localeCompare(b[1].naam, 'nl'))) {
+    const subs = [...e.subs].sort((a, b) => b[1] - a[1]);
+    const all = (e.naam + ' ' + subs.map(([s]) => pfSubLabel(s)).join(' ')).toLowerCase();
+    out.push({ v: '#' + p, label: e.naam, hdr: 1, cnt: e.n, search: all });
+    for (const [s, n] of subs) { const sh = pfSubLabel(s); out.push({ v: s, label: `${e.naam} – ${sh}`, short: sh, lvl: 2, cnt: n, search: (e.naam + ' ' + sh).toLowerCase() }); }
+  }
+  return out;
+}
+// Getrapte filters bijwerken: keuzes die niet meer bij de gekozen productgroep/product horen, vallen weg
+function cascadeFilters() {
+  for (const k of ['prod', 'sub']) {
+    const st = MS[k]; if (!st) continue;
+    st.refresh();
+    for (const v of [...F[k]]) if (!st.lab.has(v)) F[k].delete(v);
+    st.syncBtn(); if (st.host.classList.contains('open')) st.render();
+  }
+}
+
 function update() {
   if (!DATA) return;
+  cascadeFilters();
   if (typeof pkSync === 'function') pkSync();
   filtered = DATA.rows.filter((r) => matches(r));
   renderChips();
@@ -905,7 +939,7 @@ function renderChips() {
   for (const k of Object.keys(names)) {
     if (!F[k].size || !MS[k]) continue;
     const st = MS[k], sel = [...F[k]], lab = (v) => st.labelOf(v);
-    const missing = st.items.filter((i) => !F[k].has(i.v)).map((i) => i.v);
+    const missing = st.items.filter((i) => !i.hdr && !F[k].has(i.v)).map((i) => i.v);
     let txt;
     const preset = st.opts.presets && Object.entries(st.opts.presets).find(([, c]) => c.length && c.filter((x) => st.items.some((i) => i.v === x)).length === sel.length && c.every((x) => F[k].has(x) || !st.items.some((i) => i.v === x)));
     if (preset) txt = preset[0];
