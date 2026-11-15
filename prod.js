@@ -679,7 +679,7 @@ $('segProdMeas').addEventListener('click', (e) => {
 
 /* ───────────── Admin: productdata opladen ───────────── */
 let PI_PENDING = null;
-const PI_NEED = new Set(PI_FAMS.flatMap((f) => f.sheets).concat(['P00_VERKOOP', 'L3_PRODUCTGROEPEN']).concat(['P00_VERKOOPSTAT', 'MOTOREN', 'DEFINITIEF', 'DOEKEN', 'L1_DOEKEN', 'LAND', 'L6_LAND', 'PRODUCTEN', 'L2_PRODUCTEN', 'KLEUR_RAL', 'L8_RAL']));
+const PI_NEED = new Set(PI_FAMS.flatMap((f) => f.sheets).concat(['P00_VERKOOP', 'P00_PRODDATUM', 'L3_PRODUCTGROEPEN']).concat(['P00_VERKOOPSTAT', 'MOTOREN', 'DEFINITIEF', 'DOEKEN', 'L1_DOEKEN', 'LAND', 'L6_LAND', 'PRODUCTEN', 'L2_PRODUCTEN', 'KLEUR_RAL', 'L8_RAL']));
 function showPiInfo() {
   const el = $('prodLast'); if (!el) return;
   const c = META && META.chunks ? Object.keys(META.chunks).filter(isPiVt) : [];

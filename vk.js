@@ -36,6 +36,12 @@ function vkBuild(sheets, klanten) {
     const cur = best.get(k); if (cur && cur.pr <= pr) continue;
     best.set(k, { pr, r });
   }
+  // productiedatum: kolom PRODUCTIEDATUM, of de aparte query P00_PRODDATUM (order → datum)
+  const pd = new Map();
+  if (H.PRODUCTIEDATUM == null && sheets.P00_PRODDATUM) {
+    const D = sheets.P00_PRODDATUM, DH = Object.fromEntries(D.hdr.map((h, i) => [h, i]));
+    for (const r of D.rows) { const o = n(r[DH.ORDERNR]), v = n(r[DH.PRODUCTIEDATUM]); if (o && v >= 1010000 && !pd.has(o)) pd.set(o, v); }
+  }
   // 2. optellen
   const sp = new Map(), spp = new Map(), kl = {}, years = {};
   const add = (map, key, base, om, st, ok, an, cr) => {
@@ -50,7 +56,7 @@ function vkBuild(sheets, klanten) {
     const ok = st > 0 && om > 0, an = st <= 0, cr = st > 0 && om <= 0;
     const pg = pgOf[ag] || pgOf[pid] || '';
     add(sp, `${d[0]}|${d[1]}|${ag}|${pid}`, [d[0], d[1], ag, pg, 0, 0, 0, null, null, 0, 0, pid], om, st, ok, an, cr);
-    const p = H.PRODUCTIEDATUM != null ? dmy(r[H.PRODUCTIEDATUM]) : null;
+    const p = H.PRODUCTIEDATUM != null ? dmy(r[H.PRODUCTIEDATUM]) : pd.size ? dmy(pd.get(n(r[H.ORDERNR]))) : null;
     if (p) add(spp, `${p[0]}|${p[1]}|${ag}|${pid}`, [p[0], p[1], ag, pg, 0, 0, 0, null, null, 0, 0, pid], om, st, ok, an, cr);
     const y = years[d[0]] || (years[d[0]] = [0, 0, 0, 0, 0]); if (ok) { y[0]++; y[1] += st; } y[2] += om; if (an) y[3]++; if (cr) y[4]++;
     const key = `${String(r[H.BRON] ?? '').trim()}-${n(r[H.KLANTNR])}`;
