@@ -173,6 +173,7 @@ function pfApply(data) {
     }
   }
   PFW = { codes: [...W.codes.values()].sort((a, b) => b.klachten + b.verkoop - (a.klachten + a.verkoop)), combi: [...W.combi.values()].sort((a, b) => b.jm - a.jm), mismatch: W.mismatch };
+  if (typeof ME !== 'undefined' && ME && ME.role === 'admin') pfRenderAdmin();
 }
 
 // Combi-orders in de productdata splitsen in één eenheid per type (wordt aangeroepen in setPiData)
@@ -223,7 +224,8 @@ const pfSubLabel = (s) => (s === 'COMBI' ? t('pfCombi') : pfSubName(s));
 function pfRenderAdmin() {
   const el = document.getElementById('pfStatus'); if (!el) return;
   if (!PF) { el.innerHTML = esc(t('pfNone')); return; }
-  const w = PFW || { codes: [], combi: [], mismatch: [] };
+  if (!PFW) { el.innerHTML = esc(t('pfLoaded', { date: new Date(PF.at).toLocaleString(currentUiLang() + '-BE'), p: PF.order.length, r: Object.keys(PF.r).length, c: Object.keys(PF.combi).length })); return; } // werklijst volgt na het laden
+  const w = PFW;
   const n = w.codes.length + w.combi.length + w.mismatch.length;
   el.innerHTML = esc(t('pfLoaded', { date: new Date(PF.at).toLocaleString(currentUiLang() + '-BE'), p: PF.order.length, r: Object.keys(PF.r).length, c: Object.keys(PF.combi).length })) + '<br>' +
     (n ? `<b>${esc(t('pfWork', { codes: w.codes.length, combi: w.combi.length, mis: w.mismatch.length }))}</b> <button type="button" class="btn-outline" id="pfWorkBtn">${esc(t('pfWorkBtn'))}</button>` : esc(t('pfWorkNone')));
