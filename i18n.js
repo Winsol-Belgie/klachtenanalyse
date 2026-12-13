@@ -1508,6 +1508,13 @@ Object.assign(I18N.de, {"finEvolNoteKlant": "Bei einem Kunden gibt es den Umsatz
 Object.assign(I18N.es, {"finEvolNoteKlant": "Para un cliente la facturación solo existe por año: el gráfico muestra por eso todos los años, por año. Las cifras clave y la tabla siguen los años completos del periodo elegido.", "finGranKlant": "No disponible con un cliente elegido: la facturación por cliente solo existe por año."});
 Object.assign(I18N.it, {"finEvolNoteKlant": "Per un cliente il fatturato esiste solo per anno: il grafico mostra quindi tutti gli anni, per anno. Le cifre chiave e la tabella seguono gli anni completi del periodo scelto.", "finGranKlant": "Non disponibile con un cliente scelto: il fatturato per cliente esiste solo per anno."});
 
+Object.assign(I18N.nl, { txBtn: "Vertaal", txBusy: "Vertalen…", txNote: "Automatische vertaling (AI). Referenties, e-mailadressen en lange nummers worden eerst weggelaten.", txErr: "Vertalen mislukt: {e}" });
+Object.assign(I18N.fr, { txBtn: "Traduire", txBusy: "Traduction…", txNote: "Traduction automatique (IA). Les références, adresses e-mail et longs numéros sont d’abord supprimés.", txErr: "Échec de la traduction : {e}" });
+Object.assign(I18N.en, { txBtn: "Translate", txBusy: "Translating…", txNote: "Automatic translation (AI). References, e-mail addresses and long numbers are removed first.", txErr: "Translation failed: {e}" });
+Object.assign(I18N.de, { txBtn: "Übersetzen", txBusy: "Übersetze…", txNote: "Automatische Übersetzung (KI). Referenzen, E-Mail-Adressen und lange Nummern werden zuvor entfernt.", txErr: "Übersetzung fehlgeschlagen: {e}" });
+Object.assign(I18N.es, { txBtn: "Traducir", txBusy: "Traduciendo…", txNote: "Traducción automática (IA). Las referencias, direcciones de correo y números largos se eliminan antes.", txErr: "Error al traducir: {e}" });
+Object.assign(I18N.it, { txBtn: "Traduci", txBusy: "Traduzione…", txNote: "Traduzione automatica (IA). Riferimenti, indirizzi e-mail e numeri lunghi vengono prima rimossi.", txErr: "Traduzione non riuscita: {e}" });
+
 // ---------------------------------------------------------- logica
 function detectBrowserLang() {
   const list = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || 'nl'];

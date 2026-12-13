@@ -140,3 +140,40 @@ function labelsInitAdmin() {
   document.getElementById('lblSearch').addEventListener('keydown', (e) => { if (e.key === 'Enter') labelsReview(); });
 }
 document.addEventListener('DOMContentLoaded', labelsInitAdmin);
+
+/* ───────────── Vrije tekst vertalen (op aanvraag, per tekstblok) ─────────────
+ * De knop "Vertaal" verschijnt bij elk tekstblok in het klachtdetail, enkel als de Worker TEXT_TRANSLATE = "on" heeft.
+ * Voor het versturen verwijdert de browser: regels die met "Ref" beginnen, e-mailadressen en lange nummers (telefoon, ordernummer).
+ * Klantnaam, klachtnummer en ordernummer van de klacht zelf gaan nooit mee. */
+function txRedact(s) {
+  return String(s)
+    .replace(/^[ \t]*ref(?:erentie|érence|erence)?[ \t]*[:.].*$/gim, '[ref]')
+    .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '[e-mail]')
+    .replace(/\+?\d[\d\s./-]{6,}\d/g, (m) => (/^\d{1,2}[-./]\d{1,2}[-./]\d{2,4}$/.test(m.trim()) || m.replace(/\D/g, '').length < 8 ? m : '[nr]'));
+}
+async function txTranslate(text) {
+  const r = await apiRequest({ mode: 'text_translate', lang: currentUiLang(), text: txRedact(text) });
+  if (!r.ok) { if (handleAuthFailure(r.status)) return null; throw new Error(r.data.error || 'HTTP ' + r.status); }
+  return r.data.text;
+}
+function txAttach(root) {
+  if (!(typeof META !== 'undefined' && META && META.features && META.features.textTranslate)) return;
+  root.querySelectorAll('.txt-block').forEach((blk) => {
+    const txt = blk.textContent.trim();
+    if (!txt || txt === '–') return;
+    const wrap = document.createElement('div');
+    const btn = document.createElement('button');
+    const out = document.createElement('div');
+    btn.type = 'button'; btn.className = 'btn-outline'; btn.textContent = t('txBtn'); btn.style.cssText = 'margin:4px 0 8px;padding:2px 10px;font-size:12px';
+    btn.addEventListener('click', async () => {
+      btn.disabled = true; btn.textContent = t('txBusy'); out.textContent = '';
+      try {
+        const tr = await txTranslate(txt);
+        if (tr == null) return;
+        out.innerHTML = `<div class="txt-block" style="background:#eef6ff">${esc(tr)}</div><div style="font-size:11px;color:#6b7280;margin-bottom:8px">${esc(t('txNote'))}</div>`;
+        btn.remove();
+      } catch (e) { out.textContent = t('txErr', { e: e && e.message ? e.message : String(e) }); btn.disabled = false; btn.textContent = t('txBtn'); }
+    });
+    wrap.append(btn, out); blk.insertAdjacentElement('afterend', wrap);
+  });
+}

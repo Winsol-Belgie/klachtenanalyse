@@ -1321,6 +1321,7 @@ function showDetail(id) {
   `;
   $('modalBg').classList.add('open');
   $('mClose').onclick = closeDetail;
+  if (typeof txAttach === 'function') txAttach($('modal'));
   $('modal').querySelectorAll('.dos-item[data-id]').forEach((el) => el.addEventListener('click', () => showDetail(+el.dataset.id)));
 }
 const DOS_COLORS = ['#cfe3f7', '#f6d4e4', '#d4efdd', '#fde8b8', '#e3dcf7', '#f9d9c8'];
