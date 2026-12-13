@@ -84,8 +84,8 @@ function finSrc(mode) {
   FSRC = out; FSRC_KEY = key; FSRC_DATA = DATA; return out;
 }
 // Namen van productgroepen en producten, ook zonder het verkoopblok (verkopers, directeurs)
-function pgName(pg) { const S = DATA.sales; if (S.pgn && S.pgn[pg]) return S.pgn[pg]; const r = DATA.rows.find((x) => x.pg === pg); return r ? r.pgNaam : pg; }
-function prodName(p) { const S = DATA.sales; if (S.pn && S.pn[p]) return S.pn[p]; const r = DATA.rows.find((x) => x.prod === p); return r ? r.prodNaam : 'Product ' + p; }
+function pgName(pg) { const S = DATA.sales; if (S.pgn && S.pgn[pg]) return TL(S.pgn[pg]); const r = DATA.rows.find((x) => x.pg === pg); return r ? TL(r.pgNaam) : pg; }
+function prodName(p) { const S = DATA.sales; if (S.pn && S.pn[p]) return TL(S.pn[p]); const r = DATA.rows.find((x) => x.prod === p); return r ? TL(r.prodNaam) : 'Product ' + p; }
 // De klachten voor dit rapport: alle filters, maar de productgroep volgens de verkoopindeling.
 function finRows(mode) {
   if (!finMonthly(mode)) {

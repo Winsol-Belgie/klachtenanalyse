@@ -49,6 +49,20 @@ function labelsCollect() {
     for (const v of Object.values(PF.pg || {})) add(v[0]);
     for (const e of Object.values(PF.p || {})) { add(e.pn); add(e.sn); }
   }
+  // productdata (tab Producten): families, kenmerkwaarden en landen
+  if (typeof PI !== 'undefined' && PI) {
+    const bin = /^(<|≥)?\s*[\d,]+(–[\d,]+)?\s*m$/;
+    for (const f of PI.fams.values()) {
+      add(f.label);
+      for (const vals of Object.values(f.d || {})) for (const v of vals) if (v !== '?' && !bin.test(String(v))) add(v);
+      for (const n of Object.values(f.land || {})) add(n);
+    }
+  }
+  // verkoopnamen (tab Financieel)
+  if (typeof DATA !== 'undefined' && DATA && DATA.sales) {
+    for (const v of Object.values(DATA.sales.pn || {})) add(v);
+    for (const v of Object.values(DATA.sales.pgn || {})) add(v);
+  }
   return [...set].sort((a, b) => a.localeCompare(b, 'nl'));
 }
 

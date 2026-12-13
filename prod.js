@@ -354,7 +354,7 @@ try { UI.pkOpen = localStorage.getItem('kl_pkOpen') === '1'; } catch { /* geen o
 
 const PK_VAL = { Ja: 'yes', Nee: 'no', Geen: 'pkvNone', Manueel: 'pkvManual', manueel: 'pkvManual', 'Ander merk': 'pkvOther', 'Andere kleur': 'pkvOtherColour',
   Kast: 'pkvKast', Voorlijst: 'pkvVoorl', Armen: 'pkvArmen', 'Kast + Voorlijst': 'pkvKastVoorl', 'Kast + Armen': 'pkvKastArmen', 'Voorlijst + Armen': 'pkvVoorlArmen', bedraad: 'pkvWired', bekabeld: 'pkvWired' };
-const pkLabel = (v) => (v === PI_UNK ? t('pkUnknown') : v === PI_NA ? t('pkNA') : PK_VAL[v] ? t(PK_VAL[v]) : v);
+const pkLabel = (v) => (v === PI_UNK ? t('pkUnknown') : v === PI_NA ? t('pkNA') : PK_VAL[v] ? t(PK_VAL[v]) : TL(v));
 const pkName = (k) => t(PI_KEN[k] ? PI_KEN[k].lbl : k);
 const ymOf = (dn) => { const d = new Date(dn * 864e5); return d.getUTCFullYear() * 100 + d.getUTCMonth() + 1; };
 const pct = (a, b) => (b ? Math.round((a / b) * 1000) / 10 : 0);
@@ -502,8 +502,8 @@ window.renderPkCard = function () {
   const total = PI.fams.size;
   $('pkScope').textContent = !fams.length ? t('pkNoFam') : fams.length === total ? t('pkScopeAll', { n: total }) + ' ' + t('pkScopeShared')
     : fams.length === 1 ? fams[0].label
-    : typeof PF !== 'undefined' && PF && F.prod.size === 1 ? fams.map((f) => f.label).join(' + ')
-    : t('pkScopeN', { n: fams.length, list: fams.slice(0, 6).map((f) => f.label).join(', ') + (fams.length > 6 ? ', …' : '') }) + ' ' + t('pkScopeShared');
+    : typeof PF !== 'undefined' && PF && F.prod.size === 1 ? fams.map((f) => TL(f.label)).join(' + ')
+    : t('pkScopeN', { n: fams.length, list: fams.slice(0, 6).map((f) => TL(f.label)).join(', ') + (fams.length > 6 ? ', …' : '') }) + ' ' + t('pkScopeShared');
   // splitsen
   const sp = $('pkSplit');
   sp.innerHTML = `<option value="">${esc(t('pkSplitNone'))}</option>` + keys.map((k) => `<option value="${k}"${UI.pkSplit === k ? ' selected' : ''}>${esc(pkName(k))}</option>`).join('');
@@ -592,7 +592,7 @@ const KLACHT_ONLY = ['tree', 'ntr', 'fout', 'klant', 'status', 'vert', 'regio', 
 function prodGroupKey() {
   if (UI.pkSplit) return { key: UI.pkSplit, val: (f, row) => piVal(f, row, UI.pkSplit), lbl: pkLabel };
   if (PKS.fams.length === 1) return { key: 'prod', val: (f, row) => piVal(f, row, 'prod'), lbl: (v) => v };
-  return { key: '_fam', val: (f) => f.label, lbl: (v) => v };
+  return { key: '_fam', val: (f) => f.label, lbl: (v) => TL(v) };
 }
 function renderProdRep() {
   const empty = $('prodEmpty'), body = $('prodBody');
@@ -659,7 +659,7 @@ function renderProdTop() {
   const lands = [...landTot].filter(([l]) => l).sort((a, b) => b[1] - a[1]).slice(0, 8).map((x) => x[0]);
   if (landTot.get(0)) lands.push(0);
   const vals = entries.map((e) => e.key);
-  const landName = (l) => (l ? (PKS.fams[0].land && PKS.fams[0].land[l]) || 'Land ' + l : t('pkUnknown'));
+  const landName = (l) => (l ? TL((PKS.fams[0].land && PKS.fams[0].land[l]) || 'Land ' + l) : t('pkUnknown'));
   $('prodHeat').innerHTML = !vals.length ? '' : `<thead><tr><th>${esc(pkName(k))}</th>${lands.map((l) => `<th class="num">${esc(landName(l))}<br><small>${nf.format(landTot.get(l))}</small></th>`).join('')}</tr></thead><tbody>` +
     vals.map((v) => `<tr><td>${esc(pkLabel(v))}</td>${lands.map((l) => { const p = pct((byLand.get(l) || new Map()).get(v) || 0, landTot.get(l)); return `<td class="num heat" style="background:rgba(42,120,214,${Math.min(0.85, p / 100 * 1.2).toFixed(2)});color:${p > 55 ? '#fff' : 'inherit'}">${!p ? '' : p < 1 ? '&lt;1%' : nf.format(Math.round(p)) + '%'}</td>`; }).join('')}</tr>`).join('') + '</tbody>';
 }

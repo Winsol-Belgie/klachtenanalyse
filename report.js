@@ -157,8 +157,8 @@ async function makePdfReport() {
     const total = filtered.length;
     const lv = UI.treeLevel;
     const lists = [
-      { title: 'TREE (' + $('treeLevel').selectedOptions[0].text + ')', rows: topBy((r) => { const s = new Set(r.tree.map((p) => treeNodes(p)[Math.min(lv, treeNodes(p).length) - 1])); return [...s].map((n) => [n, n]); }, 12) },
-      { title: t('topProd'), rows: topBy((r) => [[String(r.prod), r.prodNaam]], 12) },
+      { title: 'TREE (' + $('treeLevel').selectedOptions[0].text + ')', rows: topBy((r) => { const s = new Set(r.tree.map((p) => treeNodes(p)[Math.min(lv, treeNodes(p).length) - 1])); return [...s].map((n) => [n, TLpath(n)]); }, 12) },
+      { title: t('topProd'), rows: topBy((r) => [[String(r.prod), TL(r.prodNaam)]], 12) },
       { title: t('topNtr'), rows: topBy((r) => [[String(r.ntr), ntrLabel(r)]], 12) },
       { title: t('topKlant'), rows: topBy((r) => [[r.klant, `${r.klantNaam || t('nameUnknown')} (${r.klnr})`]], 12) },
     ];
@@ -200,7 +200,7 @@ async function makePdfReport() {
       { h: t('colId'), w: 16, f: (r) => r.id },
       { h: t('colDate'), w: 17, f: (r) => fmtDate(r.d) },
       { h: t('lbl_klant'), w: 38, f: (r) => r.klantNaam || r.klant },
-      { h: t('lbl_prod'), w: 36, f: (r) => r.prodNaam },
+      { h: t('lbl_prod'), w: 36, f: (r) => TL(r.prodNaam) },
       { h: 'NTR', w: 30, f: (r) => ntrLabel(r) },
       { h: t('lbl_status'), w: 18, f: (r) => (r.open ? t('open') : t('closed')) },
       { h: t('ntrCost'), w: 0, f: (r) => (r.cost ? eur.format(r.cost) : ''), right: true },
