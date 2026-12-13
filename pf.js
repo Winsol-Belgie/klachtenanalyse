@@ -218,7 +218,7 @@ function pfCostRows(rows) {
   const extra = DATA.rows.filter((r) => r.pfWd && matches(r, 'wd'));
   return { rows: rows.concat(extra), extra: extra.reduce((s, r) => s + r.cost, 0) };
 }
-const pfSubLabel = (s) => (s === 'COMBI' ? t('pfCombi') : pfSubName(s));
+const pfSubLabel = (s) => (s === 'COMBI' ? t('pfCombi') : (typeof TL === 'function' ? TL(pfSubName(s)) : pfSubName(s)));
 
 /* ───────────── Werklijst (admin) ───────────── */
 function pfRenderAdmin() {

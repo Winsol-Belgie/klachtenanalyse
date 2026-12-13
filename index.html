@@ -603,6 +603,24 @@
     <div class="admin-actions"><button id="prodUploadBtn" class="primary" type="button" disabled data-i18n="prodUploadBtn">Productdata opladen</button></div>
   </div>
 
+  <!-- ══ ADMIN: VERTALINGEN VAN LABELS (labels.js) ══ -->
+  <div class="ts-card" id="adminLblCard" hidden>
+    <style>.lbl-tab{width:100%;border-collapse:collapse;font-size:13px}.lbl-tab td,.lbl-tab th{padding:4px 6px;border-bottom:1px solid #e3e6ea;text-align:left}.lbl-tab input{width:100%;box-sizing:border-box}</style>
+    <h2 class="section-title">Labels vertalen (FR · EN · DE · ES · IT)</h2>
+    <p class="part-sub">Vertaalt de Nederlandse labels uit de AS400 (TREE, NTR, fouten, statussen, productgroepen, producten) met de gedeelde Winsol-woordenlijst. Enkel nieuwe labels worden vertaald; correcties blijven bewaard. Zet de app hiervoor op Nederlands.</p>
+    <p class="status" id="lblStatus"></p>
+    <div class="admin-actions">
+      <button id="lblTranslateBtn" class="primary" type="button">Labels vertalen</button>
+      <button id="lblStatusBtn" class="btn-outline" type="button">Status tonen</button>
+    </div>
+    <div class="admin-actions" style="margin-top:12px">
+      <select id="lblLang"><option value="fr">FR</option><option value="en">EN</option><option value="de">DE</option><option value="es">ES</option><option value="it">IT</option></select>
+      <input type="search" id="lblSearch" placeholder="Zoek een label…" style="min-width:220px">
+      <button id="lblReviewBtn" class="btn-outline" type="button">Nakijken / corrigeren</button>
+    </div>
+    <div id="lblList" style="margin-top:10px"></div>
+  </div>
+
   <!-- ══ ADMIN: GEBRUIKERS ══ -->
   <div class="ts-card" id="usersCard" hidden>
     <h2 class="section-title" data-i18n="usersTitle">Gebruikers beheren</h2>
@@ -630,6 +648,7 @@
 <script src="app.js?v=202611151600"></script>
 <script src="pf.js?v=202611151600"></script>
 <script src="vk.js?v=202611151600"></script>
+<script src="labels.js?v=202612131800"></script>
 <script src="prod.js?v=202611151600"></script>
 <script src="info.js?v=202611151600"></script>
 <script src="info-i18n.js?v=202611151600"></script>

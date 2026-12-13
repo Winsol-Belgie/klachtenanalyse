@@ -26,7 +26,10 @@
 //
 // Secrets (npx wrangler secret put ...):
 //   PASSWORD_PEPPER     — willekeurige lange tekst, voor de wachtwoord-hashes
-//   ANTHROPIC_API_KEY   — (later, voor de AI-analyse; nu nog niet nodig)
+//   ANTHROPIC_API_KEY   — voor het vertalen van labels (TREE, NTR, fout, status, productgroepen…)
+// Optionele variabele: TRANSLATE_MODEL (standaard claude-sonnet-4-6)
+// KV-binding GLOSSARY_KV = de gedeelde Winsol-woordenlijst (VERTALER_KV van de Presentatievertaler, sleutel "glossary"); enkel lezen.
+//   labels:<taal>       -> { map: { <nederlands label>: <vertaling> }, updatedAt }   (fr, en, de, es, it)
 // Optionele variabele (wrangler.toml [vars]):
 //   ALLOWED_ORIGIN      — standaard https://winsol-belgie.github.io ("*" om lokaal te testen)
 
@@ -104,12 +107,22 @@ export default {
       });
     }
 
+    // Vertaalde labels: voor alle aangemelde gebruikers (geen gevoelige gegevens, enkel categorienamen)
+    if (body.mode === 'labels_get') {
+      const lang = String(body.lang || '');
+      if (!LABEL_LANGS.includes(lang)) return jsonResponse({ map: {} });
+      const d = await env.KLACHTEN_KV.get(`labels:${lang}`, 'json');
+      return jsonResponse({ map: (d && d.map) || {}, updatedAt: (d && d.updatedAt) || null });
+    }
+
     // --- Admin-only ---
     if (session.role !== 'admin') return jsonResponse({ error: 'Enkel toegankelijk voor admins.' }, 403);
 
     if (body.mode === 'data_commit') return handleDataCommit(body, env, session);
     if (body.mode === 'admin_upsert_users') return handleAdminUpsertUsers(body, env, session);
     if (body.mode === 'admin_list_users') return handleListUsers(env);
+    if (body.mode === 'labels_translate') return handleLabelsTranslate(body, env);
+    if (body.mode === 'labels_set') return handleLabelsSet(body, env);
 
     return jsonResponse({ error: 'Onbekende actie.' }, 400);
   },
@@ -177,6 +190,116 @@ async function handleDataCommit(body, env, session) {
     if (!keep.has(k) && removed < 800) { await env.KLACHTEN_KV.delete(k); removed++; }
   }
   return jsonResponse({ ok: true, version: meta.version, rows: meta.rows, cleaned: removed, diff: meta.diff });
+}
+
+// ============================================================
+// Vertaling van labels (TREE, NTR, fout, status, productgroepen…)
+// ============================================================
+// De browser van de admin verzamelt de unieke Nederlandse labels en stuurt ze per taal in kleine
+// blokken. De Worker vertaalt enkel wat nog niet vertaald is (met de gedeelde Winsol-woordenlijst) en
+// bewaart het resultaat per taal. Handmatige correcties (labels_set) blijven bewaard.
+
+const LABEL_LANGS = ['fr', 'en', 'de', 'es', 'it'];
+const LANG_NAMES = { fr: 'French', en: 'English', de: 'German', es: 'Spanish', it: 'Italian' };
+const LABEL_BATCH_MAX = 60;
+const DEFAULT_TRANSLATE_MODEL = 'claude-sonnet-4-6';
+
+const glossStem = (w) => w.replace(/(en|es|e|s|n)$/u, '');
+function termFound(hay, term) {
+  const k = term.toLowerCase();
+  return hay.includes(k) || (k.length > 5 && hay.includes(glossStem(k)));
+}
+// Enkel de woordenlijsttermen die in dit blok voorkomen (zoals SO!Crates).
+async function glossaryBlock(texts, target, env) {
+  let g = null;
+  try { g = env.GLOSSARY_KV ? await env.GLOSSARY_KV.get('glossary', 'json') : null; } catch { g = null; }
+  if (!g || !Array.isArray(g.rows) || !g.rows.length) return '';
+  const hay = texts.join('\n').toLowerCase();
+  const pairs = [], seen = new Set();
+  for (const row of g.rows) {
+    const tgt = String(row[target] || '').trim();
+    const src = String(row.nl || '').trim();
+    if (!tgt || !src || !termFound(hay, src)) continue;
+    const key = (src + '=>' + tgt).toLowerCase();
+    if (!seen.has(key)) { seen.add(key); pairs.push(`${src} => ${tgt}`); }
+    if (pairs.length >= 250) break;
+  }
+  return pairs.length ? `Winsol glossary (Dutch => ${target.toUpperCase()}, binding; adapt to plural/compound words):\n${pairs.join('\n')}` : '';
+}
+
+const LABEL_SYSTEM = `You translate short labels of a complaint-analysis tool of Winsol, a manufacturer of sun protection (screens, awnings/luifels, roller shutters, SO! and L!V pergolas). The source language is Dutch.
+The labels are defect categories (tree levels), complaint types, statuses, product groups and product names.
+Rules:
+- Translate concisely and keep the style: if the label is UPPERCASE, keep it uppercase; keep punctuation, numbers, codes and abbreviations.
+- Product and brand names stay unchanged (Winsol, SO!, L!V, Z!P, SolarFix, SolarBox, SolarFuse, ClimaFix, LumioFix, LumioBox, Somfy, Casambi, WinPro, WinCal, Plug&Play, Connector, ...). The product type "Screen" stays "Screen".
+- If a label is already in the target language, or is only a code or number, return it unchanged.
+- The glossary, when given, is binding.`;
+
+async function translateLabelBatch(env, labels, lang) {
+  const glossary = await glossaryBlock(labels, lang, env);
+  const numbered = labels.map((t, i) => `${i + 1}|${t.replace(/\s*\n\s*/g, ' ')}`).join('\n');
+  const user = `Translate every line into ${LANG_NAMES[lang]}. Each line starts with a number and "|". Return exactly ${labels.length} lines in the same format "number|translation", with no extra text.\n\n${glossary}\n\nLines:\n${numbered}`;
+  const res = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
+    body: JSON.stringify({ model: env.TRANSLATE_MODEL || DEFAULT_TRANSLATE_MODEL, max_tokens: 4096, system: LABEL_SYSTEM, messages: [{ role: 'user', content: user }] }),
+  });
+  if (!res.ok) { const t = await res.text().catch(() => ''); throw new Error(`AI-dienst gaf fout ${res.status}. ${t.slice(0, 200)}`); }
+  const j = await res.json();
+  const text = (j.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
+  const out = {};
+  for (const line of text.split('\n')) {
+    const m = line.match(/^\s*(\d+)\s*\|\s*(.*)$/);
+    if (!m) continue;
+    const i = parseInt(m[1], 10) - 1;
+    const tr = m[2].trim();
+    if (labels[i] && tr) out[labels[i]] = tr.slice(0, 300);
+  }
+  return out;
+}
+
+async function handleLabelsTranslate(body, env) {
+  if (!env.ANTHROPIC_API_KEY) return jsonResponse({ error: 'ANTHROPIC_API_KEY ontbreekt (npx wrangler secret put ANTHROPIC_API_KEY).' }, 500);
+  const lang = String(body.lang || '');
+  if (!LABEL_LANGS.includes(lang)) return jsonResponse({ error: 'Ongeldige taal.' }, 400);
+  const asked = Array.isArray(body.labels) ? body.labels : [];
+  const labels = [...new Set(asked.map((x) => String(x ?? '').trim()).filter((x) => x && x.length <= 200))].slice(0, LABEL_BATCH_MAX);
+  if (!labels.length) return jsonResponse({ ok: true, translated: 0, failed: 0 });
+  const cur = (await env.KLACHTEN_KV.get(`labels:${lang}`, 'json')) || { map: {} };
+  const todo = labels.filter((l) => !cur.map[l]);
+  if (!todo.length) return jsonResponse({ ok: true, translated: 0, failed: 0, skipped: labels.length });
+  let out = {};
+  try {
+    out = await translateLabelBatch(env, todo, lang);
+    const missing = todo.filter((l) => !out[l]);
+    if (missing.length) { const again = await translateLabelBatch(env, missing, lang); out = { ...out, ...again }; } // onvolledig blok: 1x opnieuw
+  } catch (e) {
+    return jsonResponse({ error: String((e && e.message) || e) }, 502);
+  }
+  const fresh = (await env.KLACHTEN_KV.get(`labels:${lang}`, 'json')) || { map: {} };
+  Object.assign(fresh.map, out);
+  fresh.updatedAt = new Date().toISOString();
+  await env.KLACHTEN_KV.put(`labels:${lang}`, JSON.stringify(fresh));
+  const translated = Object.keys(out).length;
+  return jsonResponse({ ok: true, translated, failed: todo.length - translated });
+}
+
+// Handmatige correctie door de admin: { lang, entries: { "<nl label>": "<vertaling>" } } (lege vertaling = verwijderen)
+async function handleLabelsSet(body, env) {
+  const lang = String(body.lang || '');
+  if (!LABEL_LANGS.includes(lang)) return jsonResponse({ error: 'Ongeldige taal.' }, 400);
+  const entries = body.entries && typeof body.entries === 'object' ? body.entries : {};
+  const cur = (await env.KLACHTEN_KV.get(`labels:${lang}`, 'json')) || { map: {} };
+  let n = 0;
+  for (const [k, v] of Object.entries(entries)) {
+    const key = String(k).trim(); const val = String(v ?? '').trim().slice(0, 300);
+    if (!key || key.length > 200) continue;
+    if (val) cur.map[key] = val; else delete cur.map[key];
+    n++;
+  }
+  cur.updatedAt = new Date().toISOString();
+  await env.KLACHTEN_KV.put(`labels:${lang}`, JSON.stringify(cur));
+  return jsonResponse({ ok: true, changed: n });
 }
 
 // ============================================================

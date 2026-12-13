@@ -8,6 +8,13 @@ compatibility_date = "2026-10-01"
 binding = "KLACHTEN_KV"
 id = "98c6f80222d64f90af2b1180f3c59bef"
 
+# Gedeelde Winsol-woordenlijst (zelfde KV als de Presentatievertaler = VERTALER_KV, sleutel "glossary").
+# Deze Worker leest ze enkel; het beheer blijft in de Presentatievertaler.
+[[kv_namespaces]]
+binding = "GLOSSARY_KV"
+id = "32d5ef50003e4fc5b9777e93bd2e20ae"
+
 # Optioneel: ander adres van de webpagina (standaard https://winsol-belgie.github.io)
 # [vars]
 # ALLOWED_ORIGIN = "https://winsol-belgie.github.io"
+# TRANSLATE_MODEL = "claude-sonnet-4-6"   # model voor het vertalen van labels

@@ -27,7 +27,7 @@ const INFO_STATUS = new Set(['I', 'O']);
 const INTERV_STATUS = new Set(['N', 'V', 'Y']); // Interventies (herstellingsflow), klacht met interventie, interventie geweigerd
 const ACTIE = { 0: 'actie0', 1: 'actie1', 2: 'actie2', 3: 'actie3', 4: 'actie4', 5: 'actie5' };
 const actieNaam = (a) => (a < 0 ? t('actieUnknown') : ACTIE[a] ? t(ACTIE[a]) : t('actieN', { n: a }));
-const ntrLabel = (r) => (r.ntr ? `${r.ntr} – ${r.ntrNaam}` : t('ntrMissing'));
+const ntrLabel = (r) => (r.ntr ? `${r.ntr} – ${TL(r.ntrNaam)}` : t('ntrMissing'));
 const vlinkLabel = (v) => (v === 'herstelorder' ? t('vlinkRepair') : v ? t('vlinkTree') : '');
 const yesNo = (b) => (b ? t('yes') : t('no'));
 const VERVOLG_DAGEN = 365; // een vervolgklacht valt binnen 1 jaar na de vorige klacht in hetzelfde dossier
@@ -527,6 +527,7 @@ function applyData(data) {
   buildFilters();
   renderTabs();
   update();
+  if (typeof labelsUse === 'function') labelsUse().then((ch) => { if (ch && DATA === data) { buildFilters(); renderTabs(); update(); } });
 }
 
 /* ───────────── Login ───────────── */
@@ -549,6 +550,7 @@ function showApp(user) {
   const isAdmin = user.role === 'admin';
   $('adminDataCard').hidden = !isAdmin;
   if ($('adminProdCard')) $('adminProdCard').hidden = !isAdmin;
+  if ($('adminLblCard')) $('adminLblCard').hidden = !isAdmin;
   $('usersCard').hidden = !isAdmin;
   loadFromServer();
 }
@@ -817,19 +819,19 @@ const byCnt = (a, b) => b.cnt - a.cnt;
 const byLabel = (a, b) => a.label.localeCompare(b.label, 'nl');
 
 function buildFilters() {
-  makeMS('pg', { presets: PG_PRESETS, items: () => countBy((r) => [[r.pg, `${r.pgNaam}${r.pg ? ' (' + r.pg + ')' : ''}`]]).sort(byCnt) });
+  makeMS('pg', { presets: PG_PRESETS, items: () => countBy((r) => [[r.pg, `${TL(r.pgNaam)}${r.pg ? ' (' + r.pg + ')' : ''}`]]).sort(byCnt) });
   // Getrapt: Product enkel uit de gekozen productgroep(en), Subproduct enkel uit de gekozen product(en), gegroepeerd per product
-  makeMS('prod', { items: () => countBy((r) => (F.pg.size && !F.pg.has(r.pg) ? [] : [[String(r.prod), PF ? r.prodNaam : `${r.prodNaam} (${r.prod})`]])).sort(byCnt) });
+  makeMS('prod', { items: () => countBy((r) => (F.pg.size && !F.pg.has(r.pg) ? [] : [[String(r.prod), PF ? TL(r.prodNaam) : `${TL(r.prodNaam)} (${r.prod})`]])).sort(byCnt) });
   // productindeling (pf.js): subproduct en webshop/diversen
   const hasPf = typeof PF !== 'undefined' && !!PF;
   $('fSubBox').hidden = !hasPf; $('fWdBox').hidden = !hasPf;
   if (hasPf) makeMS('sub', { grouped: true, items: subItems });
   else { F.sub.clear(); F.wd = ''; delete MS.sub; }
   makeMS('ntr', { items: () => countBy((r) => [[String(r.ntr), ntrLabel(r)]]).sort((a, b) => num(a.v) - num(b.v)) });
-  makeMS('fout', { items: () => countBy((r) => (r.fout ? [[String(r.fout), `${r.fout} – ${r.foutNaam}`]] : [])).sort((a, b) => num(a.v) - num(b.v)) });
+  makeMS('fout', { items: () => countBy((r) => (r.fout ? [[String(r.fout), `${r.fout} – ${TL(r.foutNaam)}`]] : [])).sort((a, b) => num(a.v) - num(b.v)) });
   makeMS('klant', { limit: 200, items: () => countBy((r) => [[r.klant, `${r.klantNaam || t('nameUnknown')} – ${FIRMA[r.firma] ? r.firma + ' ' : ''}${r.klnr}`]]).sort(byCnt) });
   makeMS('actie', { items: () => countBy((r) => [[String(r.actie), actieNaam(r.actie)]]).sort((a, b) => num(a.v) - num(b.v)) });
-  makeMS('status', { items: () => countBy((r) => [[r.fase, `${r.faseNaam} (${r.fase})`]]).sort(byCnt) });
+  makeMS('status', { items: () => countBy((r) => [[r.fase, `${TL(r.faseNaam)} (${r.fase})`]]).sort(byCnt) });
   makeMS('vert', { items: () => countBy((r) => [[String(r.vert), `${r.vertNaam || 'VT'} (${r.vert})`]]).sort(byLabel) });
   makeMS('regio', { items: () => countBy((r) => [[String(r.regio), `${r.regio} ${r.regioNaam}`.trim()]]).sort((a, b) => num(a.v) - num(b.v)) });
   makeMS('tree', {
@@ -841,15 +843,15 @@ function buildFilters() {
         const seen = new Set();
         for (const p of r.tree) for (const [i, n] of treeNodes(p).entries()) {
           if (seen.has(n)) continue; seen.add(n);
-          const e = m.get(n); if (e) e.cnt++; else m.set(n, { v: n, label: n.split(' › ').pop(), lvl: i + 1, cnt: 1 });
+          const e = m.get(n); if (e) e.cnt++; else m.set(n, { v: n, label: TL(n.split(' › ').pop()), lvl: i + 1, cnt: 1 });
         }
       }
       const items = [...m.values()].sort((a, b) => a.v.localeCompare(b.v, 'nl'));
-      return items.map((i) => ({ ...i, search: i.v.toLowerCase() }));
+      return items.map((i) => ({ ...i, search: (i.v + ' ' + i.label).toLowerCase() }));
     },
   });
   // labels van de tree-opties: volledige pad bij zoeken is duidelijker
-  MS.tree.labelOf = (v) => v;
+  MS.tree.labelOf = (v) => TLpath(v);
 }
 
 /* ───────────── Filteren ───────────── */
@@ -902,9 +904,9 @@ function subItems() {
   const out = [];
   for (const [p, e] of [...g].sort((a, b) => a[1].naam.localeCompare(b[1].naam, 'nl'))) {
     const subs = [...e.subs].sort((a, b) => b[1] - a[1]);
-    const all = (e.naam + ' ' + subs.map(([s]) => pfSubLabel(s)).join(' ')).toLowerCase();
+    const all = (TL(e.naam) + ' ' + subs.map(([s]) => pfSubLabel(s)).join(' ')).toLowerCase();
     out.push({ v: '#' + p, label: e.naam, hdr: 1, cnt: e.n, search: all });
-    for (const [s, n] of subs) { const sh = pfSubLabel(s); out.push({ v: s, label: `${e.naam} – ${sh}`, short: sh, lvl: 2, cnt: n, search: (e.naam + ' ' + sh).toLowerCase() }); }
+    for (const [s, n] of subs) { const sh = pfSubLabel(s); out.push({ v: s, label: `${TL(e.naam)} – ${sh}`, short: sh, lvl: 2, cnt: n, search: (TL(e.naam) + ' ' + sh).toLowerCase() }); }
   }
   return out;
 }
@@ -1039,8 +1041,8 @@ function periodRange() {
 }
 function splitKeys(r) {
   switch (UI.split) {
-    case 'pg': return [r.pgNaam];
-    case 'prod': return [r.prodNaam];
+    case 'pg': return [TL(r.pgNaam)];
+    case 'prod': return [TL(r.prodNaam)];
     case 'ntr': return [ntrLabel(r)];
     case 'klant': return [r.klantNaam || r.klant];
     case 'status': return [r.open ? t('open') : t('closed')];
@@ -1049,7 +1051,7 @@ function splitKeys(r) {
     case 't1': case 't2': case 't3': {
       const lv = +UI.split[1];
       const s = new Set(r.tree.map((p) => treeNodes(p)[lv - 1]).filter(Boolean));
-      return [...s]; // klachten zonder TREE tellen niet mee in deze opsplitsing
+      return [...s].map(TLpath); // klachten zonder TREE tellen niet mee in deze opsplitsing
     }
     default: return [t('total')];
   }
@@ -1251,9 +1253,9 @@ function addFilter(key, v) { F[key].clear(); F[key].add(String(v)); MS[key].sync
 function renderTops() {
   const total = filtered.length;
   const lv = UI.treeLevel;
-  const treeRows = topBy((r) => { const s = new Set(r.tree.map((p) => treeNodes(p)[Math.min(lv, treeNodes(p).length) - 1])); return [...s].map((n) => [n, n]); }, 12);
+  const treeRows = topBy((r) => { const s = new Set(r.tree.map((p) => treeNodes(p)[Math.min(lv, treeNodes(p).length) - 1])); return [...s].map((n) => [n, TLpath(n)]); }, 12);
   renderBars($('topTree'), treeRows, (e) => addFilter('tree', e.key), total);
-  renderBars($('topProd'), topBy((r) => [[String(r.prod), r.prodNaam]]), (e) => addFilter('prod', e.key), total);
+  renderBars($('topProd'), topBy((r) => [[String(r.prod), TL(r.prodNaam)]]), (e) => addFilter('prod', e.key), total);
   renderBars($('topNtr'), topBy((r) => [[String(r.ntr), ntrLabel(r)]]), (e) => addFilter('ntr', e.key), total);
   renderBars($('topKlant'), topBy((r) => [[r.klant, `${r.klantNaam || t('nameUnknown')} (${r.klnr})`]]), (e) => addFilter('klant', e.key), total);
 }
@@ -1263,11 +1265,11 @@ const COLS = [
   { k: 'id', t: 'colId', f: (r) => r.id },
   { k: 'd', t: 'colDate', f: (r) => fmtDate(r.d), s: (r) => r.d },
   { k: 'klant', t: 'lbl_klant', f: (r) => r.klantNaam || r.klant, s: (r) => r.klantNaam, clip: 1 },
-  { k: 'prod', t: 'lbl_prod', f: (r) => r.prodNaam, clip: 1 },
+  { k: 'prod', t: 'lbl_prod', f: (r) => TL(r.prodNaam), clip: 1 },
   { k: 'ntr', t: 'colNtr', f: (r) => (r.ntr ? `${r.ntr} – ${r.ntrNaam}` : '–'), s: (r) => r.ntr, clip: 1 },
-  { k: 'tree', t: 'colTree', f: (r) => (r.tree[0] ? r.tree[0].split('/').slice(1).join(' › ') : '') + (r.tree.length > 1 ? ` (+${r.tree.length - 1})` : ''), s: (r) => r.tree[0] || '', clip: 1 },
+  { k: 'tree', t: 'colTree', f: (r) => (r.tree[0] ? TLtree(r.tree[0].split('/').slice(1).join('/')) : '') + (r.tree.length > 1 ? ` (+${r.tree.length - 1})` : ''), s: (r) => r.tree[0] || '', clip: 1 },
   { k: 'oms', t: 'colOms', f: (r) => r.oms.replace(/\s+/g, ' '), clip: 1 },
-  { k: 'open', t: 'lbl_status', html: (r) => `<span class="pill ${r.open ? 'open' : 'closed'}" title="${esc(r.faseNaam)}">${esc(r.open ? t('open') : t('closed'))}</span>`, s: (r) => (r.open ? 1 : 0) },
+  { k: 'open', t: 'lbl_status', html: (r) => `<span class="pill ${r.open ? 'open' : 'closed'}" title="${esc(TL(r.faseNaam))}">${esc(r.open ? t('open') : t('closed'))}</span>`, s: (r) => (r.open ? 1 : 0) },
   { k: 'cost', t: 'ntrCost', f: (r) => (r.cost ? eur.format(r.cost) : ''), s: (r) => r.cost, num: 1 },
 ];
 const PAGE = 50;
@@ -1298,21 +1300,21 @@ function showDetail(id) {
   $('modal').innerHTML = `
     <div style="display:flex;gap:10px;align-items:flex-start">
       <div style="flex:1"><h2>${esc(t('complaintN', { n: r.id }))}</h2>
-      <div class="sub">${esc(r.klantNaam || '')} (${esc(FIRMA[r.firma] || r.firma)} ${r.klnr})${r.land ? ' · ' + esc(r.land) : ''} · ${fmtDate(r.d)} · <span class="pill ${r.open ? 'open' : 'closed'}">${esc(r.faseNaam)}</span></div></div>
+      <div class="sub">${esc(r.klantNaam || '')} (${esc(FIRMA[r.firma] || r.firma)} ${r.klnr})${r.land ? ' · ' + esc(r.land) : ''} · ${fmtDate(r.d)} · <span class="pill ${r.open ? 'open' : 'closed'}">${esc(TL(r.faseNaam))}</span></div></div>
       <a class="btn-outline" href="${WINPRO_KLACHT}${r.id}" target="_blank" rel="noopener">${esc(t('openWinpro'))} ↗</a>
       <button class="btn-outline" id="mClose" type="button">${esc(t('close'))}</button>
     </div>
     <div class="dl">
-      ${kv(t('lbl_pg'), r.pgNaam)}${kv(t('lbl_prod'), `${r.prodNaam} (${r.prod})`)}${r.aVia ? kv(t('aVia'), t('aVia_' + r.aVia)) + (r.aVia !== 'product' ? kv(t('aEntered'), `${r.prodKNaam} (${r.prodK}) · ${r.pgKNaam}`) : '') : ''}${kv(t('order'), fmtOrder(r.order) || '')}
+      ${kv(t('lbl_pg'), TL(r.pgNaam))}${kv(t('lbl_prod'), `${TL(r.prodNaam)} (${r.prod})`)}${r.aVia ? kv(t('aVia'), t('aVia_' + r.aVia)) + (r.aVia !== 'product' ? kv(t('aEntered'), `${r.prodKNaam} (${r.prodK}) · ${r.pgKNaam}`) : '') : ''}${kv(t('order'), fmtOrder(r.order) || '')}
       ${r.oD != null ? kv(t('oDate'), fmtDate(r.oD)) + kv(t('oLev'), fmtDate(r.oDU || r.oDL)) + kv(t('oAge'), (r.oDU || r.oDL) && r.d >= (r.oDU || r.oDL) ? t('nDays', { n: r.d - (r.oDU || r.oDL) }) : '') + kv(t('oFakt'), r.oFakt ? eur.format(r.oFakt) : '') + kv(t('oPlk'), r.oPlk ? eur.format(r.oPlk) : '') + kv(t('oLp'), r.oLp === 2 ? t('actie2') : r.oLp === 1 ? t('actie1') : '') : ''}
-      ${kv('NTR' + (r.ntr && !r.ntrBevestigd ? ' (' + t('presumed') + ')' : ''), r.ntr ? `${r.ntr} – ${r.ntrNaam}` : t('missing'))}${kv(t('lbl_fout'), r.fout ? `${r.fout} – ${r.foutNaam}` : '')}${kv(t('ntrOrder'), fmtOrder(r.ntrOrder) || '')}
+      ${kv('NTR' + (r.ntr && !r.ntrBevestigd ? ' (' + t('presumed') + ')' : ''), r.ntr ? `${r.ntr} – ${TL(r.ntrNaam)}` : t('missing'))}${kv(t('lbl_fout'), r.fout ? `${r.fout} – ${TL(r.foutNaam)}` : '')}${kv(t('ntrOrder'), fmtOrder(r.ntrOrder) || '')}
       ${kv(t('costMat'), r.costMat ? eur.format(r.costMat) : '')}${kv(t('costPl'), r.costPl ? eur.format(r.costPl) : '')}${kv(t('handledBy'), r.beh)}${kv(t('lbl_actie'), actieNaam(r.actie))}${kv(t('iFlag'), r.intervFlag === '1' || r.intervFlag === 'I' ? t('yes') + ' (' + r.intervFlag + ')' : t('no'))}${kv(t('sVervolg'), r.vervolg ? t('vvYes', { d: r.vgap, how: vlinkLabel(r.vlink) }) : r.andereOpOrder ? t('vvNoOther') : t('no'))}
       ${kv(t('lbl_vert'), r.vertNaam ? `${r.vertNaam} (${r.vert})` : r.vert)}${kv(t('lbl_regio'), `${r.regio} ${r.regioNaam}`)}${kv(t('leadTime'), !r.open && r.dA >= r.d ? t('nDays', { n: r.dA - r.d }) : '')}
       ${kv(t('dB'), fmtDate(r.dB))}${kv(t('dM'), fmtDate(r.dM))}${kv(t('dD'), fmtDate(r.dD))}
       ${kv(t('dK'), fmtDate(r.dK))}${kv(t('dA'), fmtDate(r.dA))}
     </div>
     ${dossierHtml(r)}
-    <h4>TREE</h4><div>${r.tree.length ? r.tree.map((p) => `<span class="tree-path">${esc(p.split('/').join(' › '))}</span>`).join('') : `<span class="empty">${esc(t('notFilled'))}</span>`}</div>
+    <h4>TREE</h4><div>${r.tree.length ? r.tree.map((p) => `<span class="tree-path">${esc(TLtree(p))}</span>`).join('') : `<span class="empty">${esc(t('notFilled'))}</span>`}</div>
     <h4>${esc(t('omsTitle'))}</h4><div class="txt-block">${esc(r.oms) || '–'}</div>
     <h4>${esc(t('oplTitle'))}</h4><div class="txt-block">${esc(r.opl) || '–'}</div>
     ${r.oorz.map((o) => `<h4>${esc(t('cause'))}</h4><div class="txt-block">${esc(o.oorzaak) || '–'}</div><h4>${esc(t('corr'))}</h4><div class="txt-block">${esc(o.corr) || '–'}</div><h4>${esc(t('corrA'))}</h4><div class="txt-block">${esc(o.corrA) || '–'}</div>`).join('')}
@@ -1336,7 +1338,7 @@ function dossierHtml(r) {
     const c = DOS_COLORS[gi % DOS_COLORS.length]; gi++;
     const gc = g.reduce((t, x) => t + x.cost, 0);
     html += `<div class="dos-group" style="border-left:6px solid ${c}"><div class="dos-head">${esc(t('problemN', { n: gi }))} · ${esc(t(g.length === 1 ? 'nComplaint1' : 'nComplaints', { n: g.length }))}${g.length > 1 ? ` (${esc(t('nFollow', { n: g.length - 1 }))})` : ''}${gc ? ' · ' + eur.format(gc) : ''}</div>` +
-      g.map((x) => `<div class="dos-item${x.id === r.id ? ' cur' : ''}" data-id="${x.id}" title="${esc(t('complaintN', { n: x.id }))}"><span>${fmtDate(x.d)}</span><span>${x.id}</span><span class="act">${esc(actieNaam(x.actie))}</span><span class="txt">${x.vervolg ? '↳ ' : ''}${esc(x.oms.replace(/\s+/g, ' ') || x.faseNaam)}</span></div>`).join('') + '</div>';
+      g.map((x) => `<div class="dos-item${x.id === r.id ? ' cur' : ''}" data-id="${x.id}" title="${esc(t('complaintN', { n: x.id }))}"><span>${fmtDate(x.d)}</span><span>${x.id}</span><span class="act">${esc(actieNaam(x.actie))}</span><span class="txt">${x.vervolg ? '↳ ' : ''}${esc(x.oms.replace(/\s+/g, ' ') || TL(x.faseNaam))}</span></div>`).join('') + '</div>';
   }
   const root = byId.get(r.dos) || r; const fakt = root.order === r.rootOrder ? root.oFakt : list.find((x) => x.order === r.rootOrder && x.oFakt)?.oFakt;
   return `<h4>${esc(t('orderSummary', { o: fmtOrder(r.rootOrder), n: list.length, p: groups.size, i: nIv, c: eur.format(cost) }))}${fakt ? esc(' · ' + t('oFaktPct', { f: eur.format(fakt), p: fpct((cost / fakt) * 100) })) : ''}</h4><div class="dos-list">${html}</div>`;
@@ -1349,10 +1351,10 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDetai
 function exportXlsx() {
   const X = [
     ['colId', (r) => r.id], ['colDate', (r) => fmtDate(r.d)], ['xFirma', (r) => r.firma], ['xKlnr', (r) => r.klnr], ['lbl_klant', (r) => r.klantNaam], ['xLand', (r) => r.land],
-    ['lbl_pg', (r) => r.pgNaam], ['xProdnr', (r) => r.prod], ['lbl_prod', (r) => r.prodNaam], ['aVia', (r) => (r.aVia ? t('aVia_' + r.aVia) : '')], ['xPgK', (r) => r.pgKNaam ?? r.pgNaam], ['xProdK', (r) => r.prodKNaam ?? r.prodNaam], ['order', (r) => r.order || ''],
-    ['colNtr', (r) => r.ntr || ''], ['xNtrOms', (r) => (r.ntr ? r.ntrNaam : t('ntrMissing'))], ['xNtrConf', (r) => yesNo(r.ntrBevestigd)], ['lbl_fout', (r) => r.fout || ''], ['xFout', (r) => r.foutNaam],
-    ['TREE 1', (r) => r.tree[0] || ''], ['TREE 2', (r) => r.tree[1] || ''], ['TREE 3', (r) => r.tree[2] || ''],
-    ['lbl_status', (r) => r.faseNaam], ['lbl_actie', (r) => actieNaam(r.actie)], ['xInterv', (r) => yesNo(r.interv)], ['xDossier', (r) => r.dos], ['xDosSize', (r) => r.dosSize],
+    ['lbl_pg', (r) => TL(r.pgNaam)], ['xProdnr', (r) => r.prod], ['lbl_prod', (r) => TL(r.prodNaam)], ['aVia', (r) => (r.aVia ? t('aVia_' + r.aVia) : '')], ['xPgK', (r) => TL(r.pgKNaam ?? r.pgNaam)], ['xProdK', (r) => TL(r.prodKNaam ?? r.prodNaam)], ['order', (r) => r.order || ''],
+    ['colNtr', (r) => r.ntr || ''], ['xNtrOms', (r) => (r.ntr ? TL(r.ntrNaam) : t('ntrMissing'))], ['xNtrConf', (r) => yesNo(r.ntrBevestigd)], ['lbl_fout', (r) => r.fout || ''], ['xFout', (r) => TL(r.foutNaam)],
+    ['TREE 1', (r) => TLtree(r.tree[0] || '', '/')], ['TREE 2', (r) => TLtree(r.tree[1] || '', '/')], ['TREE 3', (r) => TLtree(r.tree[2] || '', '/')],
+    ['lbl_status', (r) => TL(r.faseNaam)], ['lbl_actie', (r) => actieNaam(r.actie)], ['xInterv', (r) => yesNo(r.interv)], ['xDossier', (r) => r.dos], ['xDosSize', (r) => r.dosSize],
     ['sVervolg', (r) => yesNo(r.vervolg)], ['xLink', (r) => vlinkLabel(r.vlink)], ['sAnder', (r) => yesNo(r.andereOpOrder)], ['xRootOrder', (r) => fmtOrder(r.rootOrder)], ['xGap', (r) => r.vgap ?? ''],
     ['open', (r) => yesNo(r.open)], ['dA', (r) => fmtDate(r.dA)], ['xLead', (r) => (!r.open && r.dA >= r.d ? r.dA - r.d : '')],
     ['costMat', (r) => r.costMat], ['costPl', (r) => r.costPl], ['lbl_vert', (r) => r.vertNaam], ['lbl_regio', (r) => `${r.regio} ${r.regioNaam}`.trim()], ['handledBy', (r) => r.beh],
@@ -1388,12 +1390,13 @@ $('loginPassword').addEventListener('keydown', (e) => { if (e.key === 'Enter') d
 $('loginUsername').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('loginPassword').focus(); });
 $('loginPwToggle').addEventListener('click', () => { const p = $('loginPassword'); p.type = p.type === 'password' ? 'text' : 'password'; });
 $('logoutBtn').addEventListener('click', async () => { try { await apiRequest({ mode: 'logout' }); } catch { /* */ } await DB.clear(); showLogin(); });
-document.querySelectorAll('select.ui-lang').forEach((sel) => sel.addEventListener('change', () => {
+document.querySelectorAll('select.ui-lang').forEach((sel) => sel.addEventListener('change', async () => {
   saveUiLangSetting(sel.value); uiLangOverride = sel.value;
   applyI18n(); document.querySelectorAll('select.ui-lang').forEach(fillUiLangSelect);
   setNumberLocale();
   if (typeof refreshInfoButtons === 'function') refreshInfoButtons();
   if (ME) { $('topbarRole').textContent = roleLabel(ME.role); renderDataInfo(); if (ME.role === 'admin') showLastUpload(); }
+  if (typeof labelsUse === 'function') await labelsUse();
   if (DATA) { buildFilters(); renderTabs(); update(); }
 }));
 $('dFrom').addEventListener('change', (e) => { F.from = dayFromIso(e.target.value); document.querySelectorAll('#quick button').forEach((b) => b.classList.remove('on')); UI.page = 0; update(); });
