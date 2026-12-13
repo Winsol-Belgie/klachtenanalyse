@@ -4,6 +4,9 @@
  *   - een order telt als verkocht als netto stuks > 0 én netto omzet > 0 (per order × artikelgroep), in de maand van de eerste boeking;
  *   - de omzet is die van ALLE orders (ook credit- en correctieorders), zodat het totaal gelijk blijft aan de voorfacturatie;
  *   - geannuleerde orders (netto 0 stuks) en creditorders (omzet ≤ 0) worden apart geteld, om de verschillen te kunnen tonen.
+ * Omzet per BOEKINGSMAAND (december 2026): is de query P00_OMZET_MAAND aanwezig, dan wordt de omzet van orders met boekingen in meerdere maanden
+ *   verdeeld over de maanden waarin ze geboekt is (netto per maand, zoals WinPro Cijfers › voorfacturatie). Orders, stuks, geannuleerd en credit
+ *   blijven in de maand van de eerste boeking (telregel). Zonder P00_OMZET_MAAND geldt de oude regel: alle netto omzet in de eerste boekingsmaand.
  * De vroegere bronnen (BI-voorfacturatie: query 6, 7 en 9) blijven bewaard en worden ernaast getoond (Financieel › Bronnen).
  *
  * Opslag:
@@ -27,8 +30,8 @@ function vkBuild(sheets, klanten) {
   const rowsOf = (s) => (s ? s.rows.map((r) => Object.fromEntries(s.hdr.map((h, i) => [h, r[i]]))) : []);
   for (const r of rowsOf(sheets.L3_PRODUCTGROEPEN)) { const a = n(r.ARTGROEP); const pg = String(r.PRODUCTGROEP ?? '').trim(); if (a && pg && !pgOf[a]) pgOf[a] = pg; if (pg) pgn[pg] = String(r.PG_NL ?? '').trim(); }
   for (const r of rowsOf(sheets.PRODUCTEN || sheets.L2_PRODUCTEN)) { const c = n(r.PRODUCT_ID); if (!c) continue; pn[c] = String(r.NAAM_NL ?? '').trim(); const pg = String(r.PRODUCTGROEP ?? '').trim(); if (pg) { pgOf[c] = pg; if (r.PRODUCTGROEP_NAAM) pgn[pg] = String(r.PRODUCTGROEP_NAAM).trim(); } }
-  // 1. per order × artikelgroep, één firma (W > B > H, zoals bij de productdata)
-  const PR = { W: 1, B: 2, H: 3, I: 4 };
+  // 1. per order × artikelgroep, één firma (W > B > H > A, zoals bij de productdata)
+  const PR = { W: 1, B: 2, H: 3, I: 4, A: 5 }; // A = ACDJ (nieuwe firma sinds de split in Business units): laagste voorrang, zodat orders die ook in W/B/H staan niet dubbel tellen
   const best = new Map();
   for (const r of S.rows) {
     const o = n(r[H.ORDERNR]), ag = n(r[H.ARTGROEP]); if (!o || !ag) continue;
@@ -36,6 +39,18 @@ function vkBuild(sheets, klanten) {
     const cur = best.get(k); if (cur && cur.pr <= pr) continue;
     best.set(k, { pr, r });
   }
+  // omzet per boekingsmaand (enkel orders met boekingen in meerdere maanden): sleutel order|artikelgroep|bron -> Map(jjjjmm -> omzet)
+  const omm = new Map();
+  if (sheets.P00_OMZET_MAAND) {
+    const M = sheets.P00_OMZET_MAAND, MH = Object.fromEntries(M.hdr.map((h, i) => [h, i]));
+    for (const r of M.rows) {
+      const o = n(r[MH.ORDERNR]), a = n(r[MH.ARTGROEP]), ym = n(r[MH.BOEKMAAND]); if (!o || !a || ym < 201901) continue;
+      const k = o + '|' + a + '|' + String(r[MH.BRON] ?? '').trim();
+      let mp = omm.get(k); if (!mp) omm.set(k, (mp = new Map()));
+      mp.set(ym, (mp.get(ym) || 0) + n(r[MH.OMZET]));
+    }
+  }
+  let ommUsed = 0;
   // productiedatum: kolom PRODUCTIEDATUM, of de aparte query P00_PRODDATUM (order → datum)
   const pd = new Map();
   if (H.PRODUCTIEDATUM == null && sheets.P00_PRODDATUM) {
@@ -55,21 +70,40 @@ function vkBuild(sheets, klanten) {
     const d = ymd(r[H.EERSTE_BOEKING]); if (!d) continue;
     const ok = st > 0 && om > 0, an = st <= 0, cr = st > 0 && om <= 0;
     const pg = pgOf[ag] || pgOf[pid] || '';
-    add(sp, `${d[0]}|${d[1]}|${ag}|${pid}`, [d[0], d[1], ag, pg, 0, 0, 0, null, null, 0, 0, pid], om, st, ok, an, cr);
+    const bron = String(r[H.BRON] ?? '').trim();
+    // omzet per boekingsmaand: [[jaar, maand, bedrag]]; de eerste boekingsmaand krijgt ook het afrondingsverschil met het ordertotaal
+    let parts = [[d[0], d[1], om]];
+    const mp = omm.get(n(r[H.ORDERNR]) + '|' + ag + '|' + bron);
+    if (mp) {
+      ommUsed++;
+      const first = d[0] * 100 + d[1]; let sum = 0; parts = [];
+      for (const [ym, v] of [...mp.entries()].sort((a, b) => a[0] - b[0])) { const x = Math.round(v * 100) / 100; sum += x; parts.push([Math.floor(ym / 100), ym % 100, x]); }
+      const diff = Math.round((om - sum) * 100) / 100;
+      const f = parts.find((p) => p[0] * 100 + p[1] === first);
+      if (f) f[2] = Math.round((f[2] + diff) * 100) / 100; else parts.unshift([d[0], d[1], diff]);
+    }
+    for (const [py, pm, pv] of parts) {
+      const isFirst = py === d[0] && pm === d[1];
+      add(sp, `${py}|${pm}|${ag}|${pid}`, [py, pm, ag, pg, 0, 0, 0, null, null, 0, 0, pid], pv, isFirst ? st : 0, isFirst && ok, isFirst && an, isFirst && cr);
+    }
     const p = H.PRODUCTIEDATUM != null ? dmy(r[H.PRODUCTIEDATUM]) : pd.size ? dmy(pd.get(n(r[H.ORDERNR]))) : null;
     if (p) add(spp, `${p[0]}|${p[1]}|${ag}|${pid}`, [p[0], p[1], ag, pg, 0, 0, 0, null, null, 0, 0, pid], om, st, ok, an, cr);
-    const y = years[d[0]] || (years[d[0]] = [0, 0, 0, 0, 0]); if (ok) { y[0]++; y[1] += st; } y[2] += om; if (an) y[3]++; if (cr) y[4]++;
-    const key = `${String(r[H.BRON] ?? '').trim()}-${n(r[H.KLANTNR])}`;
+    const y = years[d[0]] || (years[d[0]] = [0, 0, 0, 0, 0]); if (ok) { y[0]++; y[1] += st; } if (an) y[3]++; if (cr) y[4]++;
+    for (const [py, , pv] of parts) { const yy = years[py] || (years[py] = [0, 0, 0, 0, 0]); yy[2] += pv; }
+    const key = `${bron}-${n(r[H.KLANTNR])}`;
     if (klanten && klanten.has(key)) {
-      const m = kl[key] || (kl[key] = new Map()); const kk = `${d[0]}|${d[1]}|${ag}|${pid}`;
-      let e = m.get(kk); if (!e) m.set(kk, (e = [d[0], d[1], ag, pg, 0, 0, 0, 0, pid]));
-      e[4] += om; if (ok) e[5] += 1; if (an) e[6] += 1; if (cr) e[7] += 1;
+      const m = kl[key] || (kl[key] = new Map());
+      for (const [py, pm, pv] of parts) {
+        const isFirst = py === d[0] && pm === d[1], kk = `${py}|${pm}|${ag}|${pid}`;
+        let e = m.get(kk); if (!e) m.set(kk, (e = [py, pm, ag, pg, 0, 0, 0, 0, pid]));
+        e[4] += pv; if (isFirst) { if (ok) e[5] += 1; if (an) e[6] += 1; if (cr) e[7] += 1; }
+      }
     }
   }
   const round = (a) => { for (const x of a) x[4] = Math.round(x[4] * 100) / 100; return a; };
   const vkk = {}; for (const [k, m] of Object.entries(kl)) vkk[k] = round([...m.values()]);
   for (const v of Object.values(years)) v[2] = Math.round(v[2]);
-  return { vk: { v: 1, at: new Date().toISOString(), sp: round([...sp.values()]), spp: round([...spp.values()]), years, pn, pgn, rows: best.size }, vkk };
+  return { vk: { v: 1, at: new Date().toISOString(), sp: round([...sp.values()]), spp: round([...spp.values()]), years, pn, pgn, rows: best.size, omzetMaand: ommUsed > 0, omzetMaandOrders: ommUsed }, vkk };
 }
 
 // Verkoop van de klanten in een lijst klachten (voor het blok van één VT)

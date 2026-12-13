@@ -17,6 +17,6 @@ id = "32d5ef50003e4fc5b9777e93bd2e20ae"
 # Optioneel: ander adres van de webpagina (standaard https://winsol-belgie.github.io)
 [vars]
 # Knop "Vertaal" bij de vrije tekst van een klacht: "off" tot Legal akkoord is, daarna "on" en opnieuw deployen
-TEXT_TRANSLATE = "off"
+TEXT_TRANSLATE = "on"
 # ALLOWED_ORIGIN = "https://winsol-belgie.github.io"
 # TRANSLATE_MODEL = "claude-sonnet-4-6"   # model voor het vertalen van labels

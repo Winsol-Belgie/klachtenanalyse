@@ -275,7 +275,7 @@ function piBuild(sheets) {
   const agFam = new Map(); for (const f of PI_FAMS) for (const a of f.ags) agFam.set(a, f);
   const H = (s) => Object.fromEntries(s.hdr.map((h, i) => [h, i]));
   // 1. verkochte eenheden uit de statistiek (per order × artikelgroep), eerste bron W > B > H
-  const hi = H(P00); const prio = { W: 1, B: 2, H: 3 };
+  const hi = H(P00); const prio = { W: 1, B: 2, H: 3, A: 4 };
   const units = new Map(); // key order|ag
   let skipped = { cancel: 0, credit: 0 };
   for (const r of P00.rows) {
@@ -300,7 +300,7 @@ function piBuild(sheets) {
       for (const r of s.rows) {
         const o = piN(r[io]); if (!o) continue;
         const cur = m.get(o); const v = piN(r[iv]);
-        const pr = ({ W: 1, B: 2, H: 3, I: 4 })[piS(r[ib])] || 9;
+        const pr = ({ W: 1, B: 2, H: 3, I: 4, A: 5 })[piS(r[ib])] || 9;
         if (cur && (cur.pr < pr || (cur.pr === pr && cur.v <= v))) continue;
         m.set(o, { pr, v, r, ix, land: piN(r[il]) });
       }
@@ -679,7 +679,7 @@ $('segProdMeas').addEventListener('click', (e) => {
 
 /* ───────────── Admin: productdata opladen ───────────── */
 let PI_PENDING = null;
-const PI_NEED = new Set(PI_FAMS.flatMap((f) => f.sheets).concat(['P00_VERKOOP', 'P00_PRODDATUM', 'L3_PRODUCTGROEPEN']).concat(['P00_VERKOOPSTAT', 'MOTOREN', 'DEFINITIEF', 'DOEKEN', 'L1_DOEKEN', 'LAND', 'L6_LAND', 'PRODUCTEN', 'L2_PRODUCTEN', 'KLEUR_RAL', 'L8_RAL']));
+const PI_NEED = new Set(PI_FAMS.flatMap((f) => f.sheets).concat(['P00_VERKOOP', 'P00_PRODDATUM', 'P00_OMZET_MAAND', 'L3_PRODUCTGROEPEN']).concat(['P00_VERKOOPSTAT', 'MOTOREN', 'DEFINITIEF', 'DOEKEN', 'L1_DOEKEN', 'LAND', 'L6_LAND', 'PRODUCTEN', 'L2_PRODUCTEN', 'KLEUR_RAL', 'L8_RAL']));
 function showPiInfo() {
   const el = $('prodLast'); if (!el) return;
   const c = META && META.chunks ? Object.keys(META.chunks).filter(isPiVt) : [];

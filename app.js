@@ -231,7 +231,7 @@ function buildData(sheets, fileName, fileDate) {
   const ORD = new Map();
   if (sheets.orders) {
     const { idx: oi, rows: orows } = sheets.orders;
-    const prio = { W: 1, B: 2, H: 3, I: 4 };
+    const prio = { W: 1, B: 2, H: 3, I: 4, A: 5 };
     const ddmmyyyy = (v) => { const n = Math.round(num(v)); if (n < 1010000) return null; const y = n % 10000, m = Math.floor(n / 10000) % 100, d = Math.floor(n / 1000000); return m >= 1 && m <= 12 && d >= 1 && d <= 31 ? dayNum(new Date(y, m - 1, d)) : null; };
     for (const r of orows) {
       const o = num(r[oi.OORNR]); if (!o) continue;
